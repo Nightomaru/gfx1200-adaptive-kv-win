@@ -994,6 +994,7 @@ static ggml_backend_buffer_i ggml_backend_rpc_buffer_interface = {
     /* .set_tensor_n    = */ NULL,
     /* .get_tensor_n    = */ NULL,
     /* .cpy_tensor_n    = */ NULL,
+    /* .get_tensor_split_plan = */ NULL,
 };
 
 static const char * ggml_backend_rpc_buffer_type_name(ggml_backend_buffer_type_t buft) {
@@ -1341,7 +1342,19 @@ static ggml_backend_i ggml_backend_rpc_interface = {
     /* .graph_compute           = */ ggml_backend_rpc_graph_compute,
     /* .event_record            = */ ggml_backend_rpc_event_record,
     /* .event_wait              = */ ggml_backend_rpc_event_wait,
+    /* .stage_buffer            = */ NULL,
+    /* .stage_upload            = */ NULL,
+    /* .stage_gather            = */ NULL,
+    /* .stage_wait              = */ NULL,
+    /* .stage_d2d               = */ NULL,
+    /* .stage_h2d_gbps          = */ NULL,
+    /* .stage_input             = */ NULL,
     /* .graph_optimize          = */ NULL,
+    /* .moe_cache_update        = */ NULL,
+    /* .moe_cache_take_over     = */ NULL,
+    /* .moe_cache_band          = */ NULL,
+    /* .moe_cache_gather        = */ NULL,
+    /* .moe_cache_remap         = */ NULL,
 };
 
 ggml_backend_buffer_type_t ggml_backend_rpc_buffer_type(const char * endpoint, uint32_t device) {
@@ -3170,6 +3183,24 @@ static const struct ggml_backend_device_i ggml_backend_rpc_device_i = {
     /* .event_new            = */ ggml_backend_rpc_device_event_new,
     /* .event_free           = */ ggml_backend_rpc_device_event_free,
     /* .event_synchronize    = */ ggml_backend_rpc_device_event_synchronize,
+    /* .moe_cache_preflight  = */ nullptr,
+    /* .moe_cache_set_reserve = */ nullptr,
+    /* .moe_cache_stats      = */ nullptr,
+    /* .moe_cache_rearm      = */ nullptr,
+    /* .slab_work_size       = */ nullptr,
+    /* .slab_headroom_bytes  = */ nullptr,
+    /* .slab_ring_set        = */ nullptr,
+    /* .slab_narrow_floor    = */ nullptr,
+    /* .slab_reserve_wide    = */ nullptr,
+    /* .slab_narrow2_floor   = */ nullptr,
+    /* .slab_compute_narrow2 = */ nullptr,
+    /* .moe_cache_set_host_pool   = */ nullptr,
+    /* .moe_cache_set_host_source = */ nullptr,
+    /* .slab_compute_plain   = */ nullptr,
+    /* .slab_ring_region     = */ nullptr,
+    /* .slab_set_ring_cap    = */ nullptr,
+    /* .slab_enabled         = */ nullptr,
+    /* .slab_ring_slots      = */ nullptr,
 };
 
 // backend reg interface
