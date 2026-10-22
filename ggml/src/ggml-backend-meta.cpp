@@ -393,6 +393,19 @@ static const ggml_backend_device_i ggml_backend_meta_device_iface = {
     /* .slab_set_ring_cap    = */ nullptr,
     /* .slab_enabled         = */ nullptr,
     /* .slab_ring_slots      = */ nullptr,
+    // the host-expert tier's device hooks (appended to `ggml_backend_device_i` after the slab ones): the meta
+    // device owns no host master and no heat prior of its own -- the host experts are placed on the simple
+    // devices' own buffer types, and the meta BACKEND forwards `moe_cache_band` itself
+    // (`ggml_backend_meta_moe_cache_band`).  Listed explicitly so the positional initializer above cannot be
+    // read as "this device forgot them"; whether the `-sm tensor` arms of `scripts/gate-host-pool.sh` need any
+    // of these forwarded is an open question (R13 finding), and a forwarded hook would have to pick a device.
+    /* .moe_host_master_buft            = */ nullptr,
+    /* .moe_cache_band                  = */ nullptr,
+    /* .moe_cache_forget                = */ nullptr,
+    /* .moe_cache_set_host_pool_budget  = */ nullptr,
+    /* .moe_heat_open                   = */ nullptr,
+    /* .moe_heat_score                  = */ nullptr,
+    /* .moe_cache_set_host_fill_mode    = */ nullptr,
 };
 
 bool ggml_backend_dev_is_meta(ggml_backend_dev_t dev) {
@@ -2580,6 +2593,11 @@ static bool ggml_backend_meta_split_plan(const ggml_tensor * tensor, size_t offs
 
     // rows are split across the devices and the window is contiguous in the caller's destination (a vocabulary-split
     // LM head, the MTP draft head's row subset): the destination advances by the run's whole size
+    // A vocabulary-split LM head (and the MTP draft head's row subset, --spec-draft-mtp-vocab) is read this way:
+    // each device's rows of a block are contiguous inside its own slice, so an arbitrary row range is spliced
+    // block by block, walking the segments/repeats in the order the split state defines (seg 0 dev 0 r0,
+    // seg 0 dev 1 r0, seg 0 dev 0 r1, ...).  The chunked path can only serve a WHOLE-tensor read of this shape,
+    // because its chunk is `nb[axis + 1]`, which for a 2-D tensor is the whole tensor.
     if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_1 && tensor->ne[2] == 1 && tensor->ne[3] == 1) {
         const size_t row_stride = tensor->nb[1];
         GGML_ASSERT(offset % row_stride == 0);
@@ -2590,7 +2608,10 @@ static bool ggml_backend_meta_split_plan(const ggml_tensor * tensor, size_t offs
         GGML_ASSERT(row_end <= tensor->ne[1]);
 
         size_t  offset_data = 0;
-        int64_t row_base    = 0;
+        int64_t row_base    = 0; // first global row of the current segment
+        // Per-device byte offset, advanced exactly as the setter's `simple_offsets` are: a device's chunks
+        // (seg, repeat) are packed contiguously in its own slice, so repeat r of a segment does NOT start at
+        // `r * rows` of that slice.
         std::vector<size_t> simple_offsets(n_bufs, 0);
         for (uint32_t s = 0; s < split_state.n_segments; s++) {
             int64_t rows_per_rep = 0;
