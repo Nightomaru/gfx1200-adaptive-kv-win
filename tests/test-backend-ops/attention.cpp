@@ -1800,7 +1800,6 @@ void add_eval_cases_attention(std::vector<std::unique_ptr<test_case>> & test_cas
         }
     }
 
-        for (int hsv : { 40, 64, 72, 80, 96, 128, 192, 256, 512 }) {
     for (int hsk : { 40, 64, 72, 80, 96, 112, 128, 192, 256, 320, 512, 576 }) {
         for (int hsv : { 40, 64, 72, 80, 96, 112, 128, 192, 256, 512 }) {
             if (hsk != 96 && hsk != 192 && hsk != 320 && hsk != 576 && hsk != hsv) continue;
@@ -1902,7 +1901,22 @@ void add_eval_cases_attention(std::vector<std::unique_ptr<test_case>> & test_cas
 
     // RDNA3_0 dedicated head-128 GQA-16 q8_0 / iq4_nl prefill path (Q >= 192): a packed mask with finite
     // biases and a fully-masked interior run, and the derived mask form with a hole.
+    for (ggml_type type_KV : {GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL}) {
+        for (int64_t kv : {512, 2048}) {
+            test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {16, 1}, kv, 256, true, false, 0, 0, GGML_PREC_F32,
+                                type_KV, type_KV, {0, 1, 2, 3}, true, false, 0, 0, 1, false, false, false, true));
+            test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {16, 1}, kv, 256, false, false, 0, 0, GGML_PREC_F32,
+                                type_KV, type_KV, {0, 1, 2, 3}, true, false, 0, 0, 1, false, true, true, false));
+        }
+        // Multi-stream decode/verify on the same path (stream offsets in Q/K/V/dst).
+        test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {16, 2}, 512, 8, true, false, 0, 0, GGML_PREC_F32,
+                            type_KV, type_KV));
+    }
+    // iq4_nl decode/verify widths, packed and derived mask, in the memory layout of the KV cache.
     for (int nb : {1, 4, 8}) {
+        for (bool derived : {false, true}) {
+            test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {16, 1}, 1024, nb, true, false, 0, 0, GGML_PREC_F32,
+                                GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL, {0, 2, 1, 3}, true, false, 0, 0, 1, false, derived));
         }
     }
 
@@ -1966,6 +1980,9 @@ void add_eval_cases_attention(std::vector<std::unique_ptr<test_case>> & test_cas
         }
     }
 
+    // qwen35 full-attention shape (head 256, GQA 6, quantized K/V) across the decode/verify band
+    // (n_q = 1..8): the RDNA4 band-WMMA path folds the whole GQA group into ncols2 = 8 and splits
+    // the KV round-robin, so every width/type must match the CPU reference (GREEDY-PURITY).
     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1, GGML_TYPE_IQ4_NL}) {
         for (int kv : { 512, 1024, 4096, 16384 }) {
             for (int nb : { 1, 2, 3, 4, 5, 8 }) {
