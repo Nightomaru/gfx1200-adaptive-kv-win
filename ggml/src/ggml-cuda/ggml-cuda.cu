@@ -3823,11 +3823,19 @@ static bool ggml_cuda_kv_stage_seg_grow(ggml_cuda_kv_stage_seg & s, const size_t
             const char * e = getenv("LLAMA_KV_STAGE_MLOCK");
             return e == nullptr || e[0] == '\0' || atoi(e) != 0;
         }();
+#if defined(_WIN32)
+        if (mlock_on) {
+            GGML_LOG_WARN("%s: device %d: Windows has no user-space pin for the stage mirror (%.2f MiB); it stays a "
+                          "reclaimable registered range, which the driver may evict mid-fill (rocm-systems #14771)\n",
+                          __func__, device, (double) total / 1048576.0);
+        }
+#else
         if (mlock_on && mlock(base, total) != 0) {
             GGML_LOG_WARN("%s: device %d: the stage mirror could not lock %.2f MiB (mlock: %s); it stays a "
                           "reclaimable registered range, which ROCm may evict mid-fill (rocm-systems #14771)\n",
                           __func__, device, (double) total / 1048576.0, strerror(errno));
         }
+#endif
     }
     if (cudaHostRegister(base, total, cudaHostRegisterPortable | cudaHostRegisterMapped) != cudaSuccess) {
         (void) cudaGetLastError();
