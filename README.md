@@ -4,7 +4,7 @@
 
 This fork is a current llama.cpp with the full [stew675/llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) delivery (`v18-81a22ceb7-r442`, 18 official blocks + temporary `0300` + `0301`, strict `git am`, tree-verified against the canonical delivery), the rdna-boosts **resident-window KV** (block 14) made to run on **native Windows**, and day-0 **Qwen4-35B-A3B** support (upstream PR #33626, backported as temporary block `0301`). The newest `N` KV cells stay in VRAM, the older tail spills to pinned system RAM inside one VA reservation - numerically transparent, so a 16 GB card serves Qwen4-35B (56B total / 3.8B active MoE) and 27B-class models at long context.
 
-Current build: `b12890` @ `cbbc0fbee` = upstream `81a22ceb7` (2026-11-30) + the r442 delivery (including `0300` relaxed-tensor-split and `0301` Qwen4 family) + the two Windows-specific VMM guard commits, the CI park, and the Windows stage-mirror mlock adaptation.
+Current build: `b12891` @ `78ddd32a5` = upstream `81a22ceb7` (2026-11-30) + the r442 delivery (including `0300` relaxed-tensor-split and `0301` Qwen4 family) + the two Windows-specific VMM guard commits, the CI park, and the Windows stage-mirror mlock adaptation. FlashAttention K/V instances compile the 9 same-type pairs `q4_0..bf16` + `f16` + `f8_e4m3` (FP8 KV cache runs via the native RDNA FA instance with software E4M3 decode; mixed K/V pairs take the f16 staging fallback with a warning).
 
 ## What this build does
 
