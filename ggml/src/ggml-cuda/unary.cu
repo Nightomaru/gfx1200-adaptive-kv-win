@@ -731,6 +731,7 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
                 a_key = a_key->view_src;
             }
             const int64_t ne10_padded = GGML_PAD(a->ne[0], MATRIX_ROW_PADDING);
+            const size_t q8_1_size = a->ne[3]*a->ne[2] * a->ne[1]*ne10_padded * sizeof(block_q8_1)/QK8_1;
             bool cached = false;
             void * y = ctx.q8_1_cache_get(a_key, ctx.curr_stream_no, q8_1_size, a->ne[0], a->ne[1], a->ne[2], a->ne[3],
                                           a->nb[1]/sizeof(float), a->nb[2]/sizeof(float), a->nb[3]/sizeof(float), cached);
@@ -1116,7 +1117,12 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
     // graph marked it BF16-only the F32 output is dead and is not written at all.
     uint16_t * dst16 = nullptr;
     bool store_f32 = true;
+    if (ggml_cuda_mmb_is_bf16_only(mul_node)) {
+        dst16 = ggml_cuda_mmb_reserve_auto(ctx, mul_node, (size_t) ggml_nelements(mul_node));
         store_f32 = false;
+    } else if (ggml_cuda_mmb_wants_bf16_copy(mul_node)) {
+        dst16 = ggml_cuda_mmb_reserve_auto(ctx, mul_node, (size_t) ggml_nelements(mul_node));
+    }
     switch (ggml_get_unary_op(unary_node)) {
         case GGML_UNARY_OP_SILU:
             ggml_cuda_op_unary_mul_impl<op_silu>(ctx, unary_node, mul_node, dst16, store_f32);
@@ -1198,7 +1204,13 @@ void ggml_cuda_op_scale_unary(ggml_backend_cuda_context & ctx, ggml_tensor * sca
     // The F32 output is still written, so every other consumer is unaffected (bit-identical).
     uint16_t * dst16 = nullptr;
     bool store_f32 = true;
+    if (ggml_cuda_mmb_is_bf16_only(unary_node)) {
+        dst16 = ggml_cuda_mmb_reserve_auto(ctx, unary_node, (size_t) ggml_nelements(unary_node));
         store_f32 = false;
+    } else if (ggml_cuda_mmb_wants_bf16_copy(unary_node)) {
+        dst16 = ggml_cuda_mmb_reserve_auto(ctx, unary_node, (size_t) ggml_nelements(unary_node));
+    }
+
     switch (ggml_get_unary_op(unary_node)) {
         case GGML_UNARY_OP_SILU:
             scale_unary_cuda<op_silu>((const float *) src->data, (float *) unary_node->data, scale, bias, k, stream, dst16, store_f32);
