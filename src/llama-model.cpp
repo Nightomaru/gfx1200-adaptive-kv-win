@@ -1621,6 +1621,7 @@ struct llama_model::impl {
     // bytes of the tensors that are read on demand from the mapped file
     size_t lazy_size = 0;
     // bytes reserved by the unified PLE manager's bounded row pool (host RAM)
+    size_t lazy_pool_size = 0;
 
     buft_list_t cpu_buft_list;
     std::map<ggml_backend_dev_t, buft_list_t> gpu_buft_list;
@@ -1637,6 +1638,8 @@ struct llama_model::impl {
     bool has_tensor_overrides;
 
     std::vector<float> tensor_split_owned;
+
+    // MTP draft vocabulary subsets by (n_keep, buffer type), alive while a context holds one
     std::mutex mtp_draft_mutex;
     std::map<std::pair<int32_t, ggml_backend_buffer_type_t>, std::weak_ptr<const llama_mtp_draft_vocab>> mtp_draft_cache;
 };
@@ -2124,19 +2127,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
             ggml_backend_dev_get_props(dev.dev, &props);
             if (!props.caps.mmap_support) {
                 ml.use_mmap = false;
-                break;
-            }
-        }
-    }
-
-    // resolve AUTO on systems without mmap support (e.g. iGPUs): fall back to OFF unless mmap is in use; see #28160, #31943
-    if (ml.lazy.mode == LLAMA_LAZY_MODE_AUTO && !ml.use_mmap) {
-        for (const auto & dev : devices) {
-            ggml_backend_dev_props props;
-            ggml_backend_dev_get_props(dev.dev, &props);
-            if (!props.caps.mmap_support) {
-                ml.lazy.mode = LLAMA_LAZY_MODE_OFF;
                 // keep the lazy policy/transport view consistent with the resolved load mode
+                ml.lazy.loader_use_mmap = false;
                 break;
             }
         }
@@ -2196,39 +2188,38 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         splits[i] = split_sum != 0.0f ? splits[i] / split_sum : float(i + 1) / n_devices();
     }
 
-    const int i_gpu_start = std::max(n_layer_all + 1 - n_gpu_layers, 0);
-    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_all + 1);
-    auto get_layer_buft_list = [&](int il) -> llama_model::impl::layer_dev {
-        const bool is_swa = il < n_layer_all && hparams.is_swa(il);
-        if (il < i_gpu_start || (il - i_gpu_start) >= act_gpu_layers) {
-            LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", il, ggml_backend_dev_name(cpu_dev), is_swa);
+    // The layer split divides the placement units: the layers that carry their own weights, then the
+    // output layer.  For every model that visits each layer once these ARE the cache slots (`n_layer_all`),
+    // so nothing moves.  A model that repeats a set of layers over SHARED weights has more cache slots than
+    // weight layers (inkling2_loop: 24 blocks, 12 of them run three times, 48 slots), and counting the slots
+    // hands the device that receives the low half of them every weight while the other carries only the
+    // repeated passes' caches -- the graph then runs the whole model on one card and reads its KV over the
+    // link, which measured 0.55x the prefill and 0.47x the decode of ONE card on the r426 tree, and made a
+    // file that fits the pair fail its compute-buffer allocation.  `LLAMA_LAYER_WEIGHTS=0` is the pre-r427
+    // placement (DIAGNOSTIC.md §43).  issue #420.
     const int n_layer_place = n_layer_weights();
 
     const int i_gpu_start = std::max(n_layer_place + 1 - n_gpu_layers, 0);
     const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_place + 1);
     // resolve one placement unit: a layer that carries weights, or `n_layer_place` for the output layer
+    auto get_place_buft_list = [&](int ip) -> llama_model::impl::layer_dev {
         const bool is_swa = ip < n_layer_all && hparams.is_swa(ip);
+        if (ip < i_gpu_start || (ip - i_gpu_start) >= act_gpu_layers) {
             LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", ip, ggml_backend_dev_name(cpu_dev), is_swa);
             return {cpu_dev, &pimpl->cpu_buft_list};
         }
-        const int layer_gpu = std::upper_bound(splits.begin(), splits.begin() + n_devices(), float(il - i_gpu_start)/act_gpu_layers) - splits.begin();
         const int layer_gpu = std::upper_bound(splits.begin(), splits.begin() + n_devices(), float(ip - i_gpu_start)/act_gpu_layers) - splits.begin();
         auto * dev = devices.at(layer_gpu).dev;
-        LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", il, ggml_backend_dev_name(dev), is_swa);
         LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", ip, ggml_backend_dev_name(dev), is_swa);
         return {dev, &pimpl->gpu_buft_list.at(dev)};
     };
 
-    // assign the input layer
-    // there is very little benefit to offloading the input layer, so always keep it on the CPU
-    pimpl->dev_input = { cpu_dev, &pimpl->cpu_buft_list };
     // resolve every placement unit once (the output layer is the unit after the last weight layer)
     std::vector<llama_model::impl::layer_dev> dev_place(n_layer_place + 1);
     for (int ip = 0; ip <= n_layer_place; ++ip) {
         dev_place[ip] = get_place_buft_list(ip);
     }
 
-    // assign the repeating layers to the devices according to the splits
     // assign the input layer.  Default: the upstream host placement.  On a discrete multi-GPU box
     // the input embedding then lives in host memory and the scheduler peels a CPU split off every
     // graph; the 0029 single-thread heuristic keeps that split from spinning the OpenMP pool, and
@@ -2249,7 +2240,6 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     // placement unit whose weights it reads (see `layer_weights()`)
     pimpl->dev_layer.resize(n_layer_all);
     for (int il = 0; il < n_layer_all; ++il) {
-        pimpl->dev_layer[il] = get_layer_buft_list(il);
         const int ip = llama_layer_weights_placement() ? layer_weights(il) : il;
         pimpl->dev_layer[il] = dev_place[ip];
         if (ip != il) {
@@ -2259,7 +2249,6 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     }
 
     // assign the output layer
-    pimpl->dev_output = get_layer_buft_list(n_layer_all);
     pimpl->dev_output = dev_place[n_layer_place];
 
     // issue #439: record WHERE the weights land, before the `-lme` plan runs.  The plan's memory-fit
@@ -2345,6 +2334,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     ml.done_getting_tensors();
 
+    pimpl->lazy_pool_size = ml.lazy.pool_bytes;
+
     if (per_layer_tok_embd && ml.lazy.has(per_layer_tok_embd)) {
         LLAMA_LOG_INFO("%s: enabling prefetch for '%s'\n", __func__, per_layer_tok_embd->name);
 
@@ -2358,6 +2349,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         }
     }
 
+    // wip/moe-cache-autosize: host-resident MoE expert bytes for the --fit arena floor reservation
     moe_host_expert_bytes = ml.moe_host_expert_bytes;
 
     load_prec_policy(ml);
@@ -2413,13 +2405,11 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
         std::vector<ggml_backend_buffer_ptr> bufs;
 
-        // a lazy context is mapped whatever the load mode, but the memory-fit pass maps nothing
         // a lazy context is mapped whatever the load mode, but the memory-fit pass maps nothing.
         // `--lazy-mode off` and auto-below tables are ordinary tensors under --load-mode and never
         // enter a lazy context.
         const bool is_lazy_mapped = ctx_key.lazy && !ml.no_alloc;
 
-        if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
         // wip/host-expert-master-drop (TODO #55): a POOL-BACKED host expert master keeps its tensors in
         // the read-only model mapping instead of a full pinned allocation (`--host-experts pool`).  The
         // mapping is the source of truth (page cache / GGUF on disk, reclaimable), the bounded pinned
@@ -2429,6 +2419,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         const bool host_master_mapped = ml.host_expert_master_mapped() && !ml.no_alloc && dev != nullptr && buft != nullptr &&
             buft == ggml_backend_dev_moe_host_master_buft(dev);
 
+        if (host_master_mapped) {
             const size_t max_size = ggml_get_max_tensor_size(ctx);
 
             for (uint32_t idx = 0; idx < ml.files.size(); idx++) {
@@ -2459,6 +2450,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 throw std::runtime_error(format("host expert master: no mapped range covers the %s expert tensors",
                                                 ggml_backend_buft_name(buft)));
             }
+        } else if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
             GGML_ASSERT(!ml.no_alloc);
             const size_t max_size = ggml_get_max_tensor_size(ctx);
 
@@ -2479,6 +2471,10 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                     bufs.emplace_back(buf);
                 }
             }
+
+            // record the exact mmap-backed ranges before any data is loaded, so the loader's
+            // per-tensor release never unmaps pages that a host-pointer tensor points into
+            // (a tied embedding is loaded once mmap-backed and once copied to a device)
             for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
                 const auto * w = ml.get_weight(ggml_get_name(t));
                 if (w != nullptr) {
@@ -2533,7 +2529,6 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     }
 
     if (llama_supports_gpu_offload()) {
-        const int n_gpu = std::min(n_gpu_layers, n_layer_all);
         // the report counts placement units, so a 24-block model that repeats 12 of them reads 25/25 rather
         // than 49/49 over cache slots that carry no weights of their own (issue #420)
         const int n_gpu = std::min(n_gpu_layers, n_layer_place);
@@ -2545,8 +2540,6 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         }
         LLAMA_LOG_INFO("%s: offloading %d repeating layers to GPU\n", __func__, n_repeating);
 
-        const int max_backend_supported_layers = n_layer_all + 1;
-        const int max_offloadable_layers       = n_layer_all + 1;
         const int max_backend_supported_layers = n_layer_place + 1;
         const int max_offloadable_layers       = n_layer_place + 1;
 
@@ -2601,6 +2594,15 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     if (use_mmap_buffer) {
         for (size_t idx = 0; idx < ml.mappings.size(); idx++) {
+#if defined(_WIN32)
+            // On Windows, retaining an unused file mapping keeps the file's DataSectionObject
+            // alive and causes NTFS to serialize concurrent FILE_FLAG_NO_BUFFERING reads to
+            // QD=1.  Release mappings that have no live host-backed tensor ranges (e.g. a
+            // standalone PLE shard served by the unified manager).  (PR #572, @zhq445078388)
+            if (!use_mlock && idx < ml.mmaps_used.size() && ml.mmaps_used[idx].empty()) {
+                continue;
+            }
+#endif
             pimpl->mapping_paths.emplace_back(ml.files.at(idx)->path());
             pimpl->mappings.emplace_back(std::move(ml.mappings[idx]));
         }
@@ -2612,6 +2614,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     load_tensors_hadamard();
 
+    // wip/host-expert-tier: the tier census, once, after the placement is final.
     ml.report_host_expert_placement();
 
     // TODO #135: refuse a degenerate `-sm tensor` spread of the host-resident expert tables (a silent ~5x
@@ -3103,6 +3106,13 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_model::memory_breakdown() con
                 // GGML_ASSERT(ggml_backend_buffer_get_base(buf.get()) != nullptr); // multi_buffer does not have a defined base
                 ret[ggml_backend_buffer_get_type(buf.get())] += ggml_backend_buffer_get_size(buf.get());
             }
+        }
+    }
+    if (pimpl->lazy_pool_size > 0) {
+        ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        ggml_backend_buffer_type_t cpu_buft = cpu_dev != nullptr ? ggml_backend_dev_buffer_type(cpu_dev) : nullptr;
+        if (cpu_buft != nullptr) {
+            ret[cpu_buft] += pimpl->lazy_pool_size;
         }
     }
     return ret;
@@ -4154,6 +4164,8 @@ llama_model_params llama_model_default_params() {
         /*.split_mode                  =*/ LLAMA_SPLIT_MODE_LAYER,
         /*.load_mode                   =*/ LLAMA_LOAD_MODE_AUTO,
         /*.lazy_mode                   =*/ LLAMA_LAZY_MODE_AUTO,
+        /*.lazy_size_mib               =*/ 0,
+        /*.lazy_threshold_mib          =*/ 4096,
         /*.host_experts_mode           =*/ LLAMA_HOST_EXPERTS_MODE_PINNED,
         /*.host_experts_limit_gib      =*/ -1,
         /*.main_gpu                    =*/ 0,

@@ -3287,7 +3287,6 @@ bool llama_context::set_adapter_cvec(
     return res;
 }
 
-llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
     // OPEN 2: how much wider than the last settled narrow layout the live work region must be before the
     // compute reserve is dropped and re-reserved.  A material difference only -- the narrow layout varies a
     // little between a 1-token decode and an `n_rs_seq + 1`-token verify pass, and dropping for that would
@@ -3302,7 +3301,6 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
         return nullptr;
     }
 
-    auto * res = get_gf_res_prev();
     // TODO #42 (OPEN 1): release the wide-prefill compute layout at the prefill -> decode transition so
     // the MoE expert-cache arena can be sized large.  ON by default for every tool now that the
     // movable-boundary slab can reclaim a wide layout later (the boundary move evicts only the arena
@@ -3592,7 +3590,6 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
 
     // the new graph parameters
     // in order to correctly reuse a graph, it's full topology has to be uniquely determined by these parameters
-    const auto gparams = graph_params(res, ubatch, mctx, gtype);
     const auto gparams = graph_params(res, ubatch, mctx, gtype, lane);
 
     // halo-hybrid: the graph-reuse state is tracked per lane (lane 0 in gf_res_prev_active, lane 1 in its own)
@@ -3614,21 +3611,24 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
         cparams.pipeline_parallel && ubatch.n_tokens > 65 && !pipeline_prefill_reuse;
 
     // the graph is no longer allocated if a context that shares the compute buffers reallocated them
-    if (!graph_reuse_disable && gf_res_prev_active == res && res->can_reuse(gparams) && ggml_backend_sched_can_reuse(sched.get())) {
+    if (!graph_reuse_disable && !skip_reuse_for_pipeline && act == res && res->can_reuse(gparams) && ggml_backend_sched_can_reuse(lane_sched(lane))) {
         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
 
+        // with pipeline parallelism, the previous graph_compute_async may still be running
+        // on the GPU. we must synchronize before set_inputs to avoid overwriting input tensors
+        // that the previous compute is still reading.
+        // Kept against upstream 62d6c8cb3's removal (DECISIONS.md D103 sub-question 2): the delivery's CUDA
+        // `set_tensor_async` is the async-input ring, which orders the upload against the NEXT graph, never
+        // against the previous compute's reads of the destination -- so the destination side still needs this.
         if (cparams.pipeline_parallel) {
             ggml_backend_sched_synchronize(lane_sched(lane));
         }
 
         n_reused++;
     } else {
-        gf_res_prev_active = nullptr;
         act = nullptr;
         res->reset();
 
-        ggml_backend_sched_reset(sched.get());
-        ggml_backend_sched_set_eval_callback(sched.get(), cparams.cb_eval, cparams.cb_eval_user_data);
         ggml_backend_sched_reset(lane_sched(lane));
         ggml_backend_sched_set_eval_callback(lane_sched(lane), cparams.cb_eval, cparams.cb_eval_user_data);
 
@@ -3649,7 +3649,6 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
             return nullptr;
         }
 
-        if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
         // wip/moe-verify-fusions (narrow-2): route the MTP draft context's compute allocation to the
         // slab's pinned narrow-2 region (the reserve-time toggle in `graph_reserve` does not cover the
         // first `alloc_graph`).  A draft that shares its parent's compute buffers uses the shared pool
@@ -3669,6 +3668,7 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
                 ggml_backend_dev_slab_compute_plain(d.dev, false);
             }
         }
+        if (!alloc_ok) {
             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
             // a failed allocation can free the compute buffer, and a new one at the same address does not hold the MoE cache banks
             if (moe_cache) {
@@ -3678,7 +3678,6 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
             return nullptr;
         }
 
-        gf_res_prev_active = res;
         act = res;
     }
 
@@ -3698,7 +3697,13 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
         if (ubatch.has_embd() && cparams.embeddings_input_dev) {
             ggml_backend_sched_synchronize(sched.get());
         }
-        res->set_inputs(&ubatch);
+        try {
+            res->set_inputs(&ubatch);
+        } catch (const std::exception & err) {
+            LLAMA_LOG_ERROR("%s: failed to set graph inputs: %s\n", __func__, err.what());
+            ret = GGML_STATUS_FAILED;
+            return nullptr;
+        }
 
         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
     }
@@ -3708,6 +3713,9 @@ llm_graph_result * llama_context::prepare_ubatch(const llama_ubatch & ubatch, ll
     return res;
 }
 
+llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+    // halo-hybrid: the single-lane path. The two-lane pair path prepares its two consecutive ubatches on the two
+    // lanes (prepare_ubatch) and computes them together with graph_compute_pair.
     auto * res = prepare_ubatch(ubatch, gtype, mctx, ret, 0);
     if (!res) {
         return nullptr;
@@ -4198,6 +4206,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
     // unified PLE manager read-ahead: predict this batch's rows and start fetching
     // them under the ubatches' compute (a no-op for models without a managed table).
+    model.ple_prefetch(batch_inp);
+
     while (true) {
         mctx = memory->init_batch(*balloc, n_ubatch_eff, embd_all);
         if (!mctx) {
@@ -5737,15 +5747,35 @@ uint64_t llama_state_seq_compat_id(const llama_context * ctx) {
     add(cparams.ctx_type);
     add(cparams.n_rs_seq);
     add(cparams.causal_attn);
+    add(cparams.rope_scaling_type);
     add(cparams.rope_freq_base);
     add(cparams.rope_freq_scale);
+    add(cparams.flash_attn);
+    add(cparams.kv_unified);
+    add(cparams.offload_kqv);
+    add(cparams.op_offload);
+    add(cparams.n_batch);
+    add(cparams.n_ubatch);
+    add(cparams.n_threads);
+    add(cparams.n_threads_batch);
+    add(cparams.rs_replay);
+    add(cparams.spec_draft_kv_window);
+    add(cparams.kv_region_pool);
+    add(cparams.kv_resident_cells);
+    add(cparams.mtp_draft_vocab);
+    add(cparams.moe_random_routing);
+    add(cparams.kq_mask_derived);
+    add(cparams.fused_lid);
+    add(cparams.fused_dsv4_hc_pre);
+    add(cparams.fused_dsv4_hc_comb);
+    add(cparams.fused_dsv4_hc_post);
+    add(cparams.fused_top_k_mask);
+    add(cparams.fused_conv_2d_dw);
+    add(cparams.fused_kv_rows);
+    add(cparams.fused_hc_mix);
+    add(cparams.fused_hc_combine);
 
-    for (uint32_t il = 0; il < model.layers.size(); ++il) {
-        if (!model.hparams.has_rope(il)) {
-            continue;
-        }
-        const auto rp = model.get_rope_params(cparams, il);
-        add(il);
+    const auto add_rope = [&io, &add](const llama_rope_params & rp) {
         add(rp.n_rot);
         add(rp.n_offs);
         add(rp.type);
@@ -5757,6 +5787,22 @@ uint64_t llama_state_seq_compat_id(const llama_context * ctx) {
         add(rp.beta_fast);
         add(rp.beta_slow);
         io.write_string(rp.factors ? ggml_get_name(rp.factors) : "");
+    };
+
+    for (uint32_t il = 0; il < model.layers.size(); ++il) {
+        if (!model.hparams.has_rope(il)) {
+            continue;
+        }
+        add(il);
+        add_rope(model.get_rope_params(cparams, il));
+    }
+
+    add(model.hparams.indexer_head_size);
+    if (model.hparams.indexer_head_size > 0) {
+        for (uint32_t il = 0; il < model.layers.size(); ++il) {
+            add(il);
+            add_rope(model.get_rope_params_indexer(cparams, il));
+        }
     }
 
     if (const auto * memory = ctx->get_memory()) {
@@ -5791,6 +5837,19 @@ private:
     size_t size_written = 0;
 };
 
+// Batched state reads (LLAMA_STATE_ASYNC, default on; 0 = the per-tensor synchronous reads).  A context checkpoint
+// of a recurrent model is ~75 small tensors (one sequence's cells), split over the devices under -sm tensor, and each
+// synchronous read costs a device sync plus a bounce through the shared pinned chunk.  Instead, queue them all
+// as async copies into one reused pinned staging area, synchronize each backend once, and copy to the caller's
+// buffer on the host.  Restores are batched the same way through the same stage (llama_io_read_host, below;
+// LLAMA_STATE_ASYNC_READ=0 keeps their per-tensor synchronous sets).  States above LLAMA_STATE_ASYNC_MAX_MIB (default
+// 256) keep the old path in both directions, so a whole slot save or load never pins gigabytes.
+//
+// Fold (r96, PR #189): the pinned regions (`state_stage_dev`, one per simple device of the split, or one when the
+// output is not a split) are kept by the context across saves and rounded up to 16 MiB, so a context holds the
+// checkpoint size (never more than LLAMA_STATE_ASYNC_MAX_MIB) in pinned host memory for its lifetime.  They are the
+// context's only staging, so state saves and restores on the same context must not run concurrently; the llama state
+// API is not documented as thread-safe, and this makes that concrete.
 static size_t llama_state_async_max_bytes() {
     static const size_t max_bytes = [] {
         const char * e = getenv("LLAMA_STATE_ASYNC_MAX_MIB");
