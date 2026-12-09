@@ -5975,6 +5975,18 @@ static bool ggml_backend_cuda_comm_is_small(int64_t ne, size_t n_ranks) {
            (n_ranks >= 4 && ne < 262144);
 }
 
+// Make rank `i`'s GPU current, and name its queue.  For a rank this library owns these are the context's own
+// (translated) device and compute stream; for a foreign rank they are the runtime ordinal resolved at init and
+// the stream this context created, which is why the caller brackets a mixed call with a device synchronise.
+// Outside the NCCL guard: the body touches no nccl-only member, and the mixed-rank bracket calls it on a
+// Windows HIP build with NCCL compiled out.
+static void ggml_cuda_comm_rank_set_device(const ggml_backend_cuda_comm_context * comm_ctx, size_t i) {
+    if (cudaSetDevice(comm_ctx->rank_physical[i]) != cudaSuccess) {
+        (void) cudaGetLastError();
+        GGML_ABORT("%s: cudaSetDevice(%d) failed for comm rank %zu\n", __func__, comm_ctx->rank_physical[i], i);
+    }
+}
+
 #ifdef GGML_USE_NCCL
 static bool ggml_backend_cuda_comm_try_allreduce_internal(ggml_backend_cuda_comm_context * comm_ctx, struct ggml_tensor ** tensors);
 
@@ -5992,16 +6004,6 @@ static bool ggml_backend_cuda_comm_try_allreduce_internal(ggml_backend_cuda_comm
 // No NCCL_* env var helps (the refusal happens at kernel dispatch, before
 // any transport is used).  Verify: `dmesg | grep -i atomic`; see
 // ROCm/ROCm#6520.
-// Make rank `i`'s GPU current, and name its queue.  For a rank this library owns these are the context's own
-// (translated) device and compute stream; for a foreign rank they are the runtime ordinal resolved at init and
-// the stream this context created, which is why the caller brackets a mixed call with a device synchronise.
-static void ggml_cuda_comm_rank_set_device(const ggml_backend_cuda_comm_context * comm_ctx, size_t i) {
-    if (cudaSetDevice(comm_ctx->rank_physical[i]) != cudaSuccess) {
-        (void) cudaGetLastError();
-        GGML_ABORT("%s: cudaSetDevice(%d) failed for comm rank %zu\n", __func__, comm_ctx->rank_physical[i], i);
-    }
-}
-
 static void ggml_backend_cuda_comm_nccl_failed(ggml_backend_cuda_comm_context * comm_ctx, const char * err) {
     if (comm_ctx->nccl_failed) {
         return;
@@ -6295,6 +6297,7 @@ static bool ggml_backend_cuda_comm_init_nccl(ggml_backend_cuda_comm_context * re
 // decision at init: if it does not dispatch here, this process does not get a comm domain and the Meta backend's
 // generic per-device all-reduce runs from the first call (correct, slow, and said so once).  Only the mixed path
 // probes: a homogeneous set's RCCL failure stays a runtime failover with its own documented shape (ROCm#6520).
+#ifdef GGML_USE_NCCL
 static bool ggml_backend_cuda_comm_nccl_probe(ggml_backend_cuda_comm_context * ret) {
     const size_t n = ret->rank_physical.size();
     std::vector<float *> buf(n, nullptr);
@@ -6340,6 +6343,13 @@ static bool ggml_backend_cuda_comm_nccl_probe(ggml_backend_cuda_comm_context * r
     }
     return ok;
 }
+#else // no NCCL/RCCL (Windows HIP builds): init_nccl's no-NCCL arm refuses the comm domain before
+// this call is reached, so the stub is unreachable; kept for the call site's compilation.
+static bool ggml_backend_cuda_comm_nccl_probe(ggml_backend_cuda_comm_context * ret) {
+    (void) ret;
+    return true;
+}
+#endif // GGML_USE_NCCL
 
 // ---------------------------------------------------------------------------------------------
 // Copy-engine (SDMA) P2P AllReduce (GGML_CUDA_ALLREDUCE=ce; opt-in, 2 GPUs).  The platform
