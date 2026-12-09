@@ -6,7 +6,6 @@ Tracks the rdna-boosts delivery (strict `git am`, tree-verified) on a recent ups
 
 ## Fork-specific fixes (on top of upstream + rdna-boosts)
 
-* **DFlash2 attention-mix capture** - `--spec-type draft-dflash2` Qwen4-35B-A3B drafters (the RadixArk/Inco checkpoint lineage) get the attention-mix input they were trained on, instead of the hc-stream mean stock feeds them (ported from upstream PR #33695, still open upstream). Draft acceptance +27-33% at `--spec-draft-n-max 3` (+37-52% at 5), greedy output byte-identical (lossless verify).
 * **iGPU peer VMM guard** - an enumerated iGPU peer is never granted host-location VMM access (`hipMemSetAccess` faults the process on some driver stacks); the guard declines every peer grant, zero faults.
 * **VMM capability probe** - host-location VMM is probed at runtime: driver stacks that support it run the window, stacks that do not decline cleanly with one message (never a hang or a crash).
 * **Stage-mirror mlock adaptation** - the overlapped-KV stage mirror's `mlock` is POSIX-only in the delivery; on Windows the stage runs unpinned with a single warn line, never a crash.
