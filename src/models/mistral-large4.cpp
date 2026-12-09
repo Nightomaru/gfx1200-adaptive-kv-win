@@ -213,7 +213,7 @@ llama_model_mistral_large4::graph::graph(const llm_graph_params & params) :
     ggml_tensor * prev_top_k = nullptr;
 
     // DSpark reads last hidden state of all tokens, select output rows after the last layer
-    const bool extract_last = (size_t) n_layer < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[n_layer] != LLAMA_LAYER_INPUT_NONE;
+    const bool extract_last = (size_t) n_layer < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[n_layer];
 
     for (int il = 0; il < n_layer; ++il) {
         const auto & layer = model.layers[il];

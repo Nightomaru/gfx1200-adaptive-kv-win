@@ -1283,7 +1283,7 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
         // target_layers): the tap wants the n_embd-wide mean over the hc streams, not the wide residual
         // (upstream #30927 lands the same collapse as hc_stream_mean).  Gated, so a graph that taps
         // nothing (plain decode, MTP, QSA) gains no node at all.
-        if ((size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il] == LLAMA_LAYER_INPUT_DEFAULT) {
+        if ((size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il]) {
             res->t_layer_inp[il] = hc_stream_mean(ctx0, res_hc);
             cb(res->t_layer_inp[il], "layer_inp", il);
             ggml_build_forward_expand(gf, res->t_layer_inp[il]);
@@ -1321,14 +1321,6 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
         if (res_split) {
             // the feature-split projections need every token
             cur = sp_gather(cur, sp_wire);
-        }
-
-        if ((size_t) il < cparams.embeddings_layer_inp.size() &&
-            cparams.embeddings_layer_inp[il] == LLAMA_LAYER_INPUT_ATTN_MIX) {
-            // the RadixArk Qwen4-35B-A3B DFlash2 drafter was trained on the attention-mix input,
-            // not on the hc-stream mean the DEFAULT capture exports (upstream #33695)
-            res->t_layer_inp[il] = cur;
-            cb(res->t_layer_inp[il], "layer_inp", il);
         }
 
         ggml_build_forward_expand(gf, cur);

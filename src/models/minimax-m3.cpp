@@ -307,7 +307,7 @@ llama_model_minimax_m3::graph::graph(const llm_graph_params & params) : llm_grap
 
     ggml_tensor * inp_out_ids = build_inp_out_ids();
 
-    const bool extract_last = (size_t) n_layer < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[n_layer] != LLAMA_LAYER_INPUT_NONE;
+    const bool extract_last = (size_t) n_layer < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[n_layer];
 
     for (int il = 0; il < n_layer; ++il) {
         res->t_layer_inp[il] = inpL;
