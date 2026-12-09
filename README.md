@@ -10,7 +10,6 @@ Tracks the rdna-boosts delivery (strict `git am`, tree-verified) on a recent ups
 * **iGPU peer VMM guard** - an enumerated iGPU peer is never granted host-location VMM access (`hipMemSetAccess` faults the process on some driver stacks); the guard declines every peer grant, zero faults.
 * **VMM capability probe** - host-location VMM is probed at runtime: driver stacks that support it run the window, stacks that do not decline cleanly with one message (never a hang or a crash).
 * **Stage-mirror mlock adaptation** - the overlapped-KV stage mirror's `mlock` is POSIX-only in the delivery; on Windows the stage runs unpinned with a single warn line, never a crash.
-* **CI park** - environment-prep / hardware-absent GitHub workflows are parked (`.yml.disabled`) instead of burning Actions minutes on a fork.
 
 ## ROCm SDK
 
