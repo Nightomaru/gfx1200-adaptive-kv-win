@@ -1,103 +1,66 @@
-# llama.cpp
+# llama.cpp (gfx1200-kv-resident-win)
 
-![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
+**[stew675/llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on llama.cpp, built for AMD RDNA 4 (gfx1200 / RX 9060 XT) on native Windows — plus a few fork-specific fixes.**
 
-<div align="center">
+Tracks the rdna-boosts delivery (strict `git am`, tree-verified) on a recent upstream `llama.cpp`, compiled for `GPU_TARGETS=gfx1200` with the Windows TheRock ROCm toolchain. This README is deliberately build-agnostic: it does not track build numbers, delivery revisions, or upstream rebases.
 
-<b>LLM inference in C/C++</b>
+## Fork-specific fixes (on top of upstream + rdna-boosts)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/ggml-org/llama.cpp?color=brightgreen)](https://github.com/ggml-org/llama.cpp/releases?q=tag:v1)
-[![Nightly](https://img.shields.io/github/v/release/ggml-org/llama.cpp?label=nightly&filter=b*&color=orange)](https://github.com/ggml-org/llama.cpp/releases?q=b)
-[![Server](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/server.yml?label=Server)](https://github.com/ggml-org/llama.cpp/actions/workflows/server.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/docker.yml?label=Docker)](https://github.com/ggml-org/llama.cpp/actions/workflows/docker.yml)
-[![Winget](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/winget.yml?label=Winget)](https://github.com/ggml-org/llama.cpp/actions/workflows/winget.yml)
+* **iGPU peer VMM guard** - an enumerated iGPU peer is never granted host-location VMM access (`hipMemSetAccess` faults the process on some driver stacks); the guard declines every peer grant, zero faults.
+* **VMM capability probe** - host-location VMM is probed at runtime: driver stacks that support it run the window, stacks that do not decline cleanly with one message (never a hang or a crash).
+* **Stage-mirror mlock adaptation** - the overlapped-KV stage mirror's `mlock` is POSIX-only in the delivery; on Windows the stage runs unpinned with a single warn line, never a crash.
 
-[v1.0.0](https://huggingface.co/blog/ggml-org/llama-cpp-v1) / [ggml](https://github.com/ggml-org/ggml) / [ops](https://github.com/ggml-org/llama.cpp/blob/master/docs/ops.md) / [maintainer PRs](https://github.com/ggml-org/llama.cpp/pulls?q=is%3Apr%20is%3Aopen%20draft%3AFalse%20(author%3Asanmai%20OR%20author%3Argerganov%20OR%20author%3AKitaitiMakoto%20OR%20author%3Adanbev%20OR%20author%3Aaldehir%20OR%20author%3Amax-krasnyansky%20OR%20author%3ACISC%20OR%20author%3Aggerganov%20OR%20author%3Aam17an%20OR%20author%3Ajhen0409%20OR%20author%3Abartowski1182%20OR%20author%3Anikwen%20OR%20author%3Ahipudding%20OR%20author%3Aravi9%20OR%20author%3AServeurpersoCom%20OR%20author%3Athelittlefireman%20OR%20author%3Apwilkin%20OR%20author%3Areeselevine%20OR%20author%3Angxson%20OR%20author%3Ajeffbolznv%20OR%20author%3Amarty1885%20OR%20author%3A0cc4m%20OR%20author%3ATitaniumtown%20OR%20author%3Aangt%20OR%20author%3AIMbackK%20OR%20author%3Aarthw%20OR%20author%3AJohannesGaessler%20OR%20author%3AORippler%20OR%20author%3Aruixiang63%20OR%20author%3Axctan%20OR%20author%3AmasterFoad%20OR%20author%3Aallozaur%20OR%20author%3AAndreas-Krebbel%20OR%20author%3Ayomaytk%20OR%20author%3Aaendk%20OR%20author%3Awine99%20OR%20author%3Agaugarg-nv%20OR%20author%3Ataronaeo%20OR%20author%3Aforforever73%20OR%20author%3Achaxu01%20OR%20author%3Alhez%20OR%20author%3AAlekseiNikiforovIBM%20OR%20author%3Anetrunnereve%20OR%20author%3Afairydreaming%20OR%20author%3Aynankani)%20sort%3Aupdated-desc) / [dev stats](https://github.com/ggml-org/llama.cpp-dev) / [lib llama API](https://github.com/ggml-org/llama.cpp/issues/9289) / [llama-server REST API](https://github.com/ggml-org/llama.cpp/issues/9291)
+## ROCm SDK
 
-</div>
+* **TheRock 10.2.0 stable** (`therock-dist-windows-gfx120X-all-10.2.0.tar.gz`) - the build SDK for this tree; it ships `libtensilelite-host.dll` separately, so bundle it beside the binaries. **10.1.0 stable** is a validated fallback.
+* Do **not** use the `10.3.0a20261026` nightly (`ld.lld` crash on the FA-MMA instances) or `20261031+` nightlies (hipBLASLt logit drift, lower prefill).
 
-## Description
+## Building on Windows
 
-The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.
+What this tree is actually built with:
 
-The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
+1. **Visual Studio 2022/18 Build Tools** with the C++ workload; run `vcvars64.bat` in the shell first (provides CMake + Ninja + `rc.exe`).
+2. **TheRock Windows `gfx120X` tarball** (ROCm toolchain + runtime), extracted to a plain directory:
+
+   ```
+   curl -O https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.2.0.tar.gz
+   tar -xzf therock-dist-windows-gfx120X-all-10.2.0.tar.gz -C C:\path\to\rocm
+   ```
+
+3. **Configure natively** (do **not** set `CMAKE_SYSTEM_NAME` / `CMAKE_CROSSCOMPILING` - that silently builds ggml-cpu as SSE2-only):
+
+   ```
+   cmake -S <source-dir> -B <build-dir> -G Ninja ^
+     -DCMAKE_MAKE_PROGRAM "<vs>\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" ^
+     -DCMAKE_C_COMPILER "<rocm>\lib\llvm\bin\clang.exe" ^
+     -DCMAKE_CXX_COMPILER "<rocm>\lib\llvm\bin\clang++.exe" ^
+     -DCMAKE_RC_COMPILER "C:\Program Files (x86)\Windows Kits\10\bin\<ver>\x64\rc.exe" ^
+     -DCMAKE_HIP_FLAGS "--rocm-path=<rocm>" ^
+     -DCMAKE_PREFIX_PATH "<rocm>" ^
+     -DCMAKE_BUILD_TYPE=Release -DGPU_TARGETS=gfx1200 ^
+     -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON ^
+     -DGGML_HIP=ON -DGGML_HIP_NO_VMM=ON -DGGML_HIP_HSA_COPY_ENGINE=OFF ^
+     -DGGML_OPENMP=OFF -DGGML_RPC=ON -DGGML_NATIVE=OFF -DGGML_STATIC=OFF ^
+     -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_BMI2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=ON ^
+     -DGGML_CUDA_FA_QUANTS "q4_0-q4_0;q5_1-q5_1;q8_0-q8_0;bf16-bf16;f16-f16;iq4_nl-iq4_nl;f8_e4m3-f8_e4m3"
+   cmake --build <build-dir> -j 16
+   ```
+
+   Optional: a `stubs/` dir holding a trivial `Findhsa-runtime64.cmake`, passed via `-DCMAKE_MODULE_PATH`, keeps CMake happy where the HIP SDK does not ship that Find module.
+
+4. **Provision the runtime** beside the binaries - the build refuses to run without them. From `<rocm>\bin` copy `amdhip64_7.dll`, `amd_comgr.dll`, `hipblas.dll`, `libhipblaslt.dll`, `libtensilelite-host.dll`, `rocblas.dll`, `rocsolver.dll`, `rocm_kpack.dll`, `origami.dll`, plus the `rocblas\library` and `hipblaslt\library` data trees, plus the VC runtime DLLs from `System32`. **Never** bundle or PATH the SDK's `amdocl64.dll` (dead weight on the 2026-11-18+ driver stacks; `amd_comgr.dll` is the HIP runtime's real companion - without it `hipInit` returns "no ROCm-capable device").
 
 ## Quick start
 
-A few options to get `llama.cpp` installed on your machine:
-
-```bash
-# curl
-curl -LsSf https://llama.app/install.sh | sh
-
-# powershell
-irm https://llama.app/install.ps1 | iex
+```
+llama-server.exe -m path\to\model.gguf -ngl 99 --fit on --jinja ^
+  -ctk q8_0 -ctv q8_0 --host 127.0.0.1 --port 6767
 ```
 
-- Visit https://llama.app and follow the instructions
-- Run with Docker - see our [Docker documentation](docs/docker.md)
-- Download pre-built binaries from the [releases page](https://github.com/ggml-org/llama.cpp/releases)
-- Build from source by cloning this repository - check out [our build guide](docs/build.md)
+No explicit `-c`: `--fit` sizes the context from what the hardware reports. Keep `-ngl 99` - lowering it on Windows offloads layers to host RAM instead of tiering experts, which can OOM a 16 GB system.
 
-Once installed:
+## Credits
 
-```sh
-# Download and run a model directly from Hugging Face
-llama cli -hf ggml-org/Qwen3.5-0.8B-GGUF
-
-# Launch OpenAI-compatible API server
-llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
-```
-
-<table align="center">
-    <tr>
-        <td align="center" width=50%>
-            <img width="1310" height="888" alt="VLM session with `llama cli`" src="https://github.com/user-attachments/assets/88726b48-1713-48aa-a525-95a02e78afc4" />
-            <i>VLM session with <b>llama cli</b></i>
-        </td>
-        <td align="center">
-            <img width="1392" height="958" alt="Llama Chat, the built-in chat app, against `llama serve` running Qwen 3.6" src="https://github.com/user-attachments/assets/b402f972-2e32-4def-8771-8d849f08cf2e" />
-            <i>Llama Chat, the built-in chat app, against <b>llama serve</b></i>
-        </td>
-    </tr>
-<table>
-
-## Documentation
-
-#### Tools
-
-- [cli](tools/cli/README.md)
-- [completion](tools/completion/README.md)
-- [server](tools/server/README.md)
-- [Text-to-speech (TTS) models](docs/multimodal/tts.md)
-- [GBNF grammars](grammars/README.md)
-
-#### Development
-
-- [How to build](docs/build.md)
-- [Running on Docker](docs/docker.md)
-- [Build on Android](docs/android.md)
-- [Multi-GPU usage](docs/multi-gpu.md)
-- [Performance troubleshooting](docs/development/token_generation_performance_tips.md)
-- [GGML tips & tricks](https://github.com/ggml-org/llama.cpp/wiki/GGML-Tips-&-Tricks)
-- [XCFramework](docs/xcframework.md)
-- [Completions](docs/completions.md)
-- [Models](docs/models.md)
-- [Release process](docs/release.md)
-
-## Contributing
-
-- Contributors can open PRs
-- Collaborators will be invited based on contributions
-- Maintainers can push to branches in the `llama.cpp` repo and merge PRs into the `master` branch
-- Any help with managing issues, PRs and projects is very appreciated!
-- Read the [CONTRIBUTING.md](CONTRIBUTING.md) for more information
-
-## Acknowledgements
-
-- [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) - Single-header HTTP server, used by `llama-server` - MIT license
-- [nothings/stb](https://github.com/nothings/stb) - Single-header image format decoder, used by multimodal subsystem - Public domain
-- [nlohmann/json](https://github.com/nlohmann/json) - Single-header JSON library, used by various tools/examples - MIT License
-- [mackron/miniaudio](https://github.com/mackron/miniaudio) - Single-header audio format decoder, used by multimodal subsystem - Public domain
-- [sheredom/subprocess.h](https://github.com/sheredom/subprocess.h) - Single-header process launching solution for C and C++ - Public domain
+* [stew675/llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) - the RDNA boost patch set.
+* [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) - the base project.
+* AMD TheRock - the open Windows ROCm toolchain this build uses.
