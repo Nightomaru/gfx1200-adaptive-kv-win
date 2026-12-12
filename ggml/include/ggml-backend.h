@@ -88,6 +88,7 @@ extern "C" {
     // absolute budget is a RESERVATION and is honoured in full; a derived one (`-lme auto`'s resolution)
     // is still subject to the pool's own MOE_HOST_POOL_RAM_PCT ceiling.
     GGML_API void                  ggml_backend_dev_moe_cache_set_host_pool_budget(ggml_backend_dev_t dev, size_t bytes, bool explicit_abs);
+    GGML_API void                  ggml_backend_dev_moe_cache_set_enabled(ggml_backend_dev_t dev, bool on);
     GGML_API void                  ggml_backend_dev_moe_heat_open(ggml_backend_dev_t dev, const char * model_path);
     GGML_API int64_t               ggml_backend_dev_moe_heat_score(ggml_backend_dev_t dev, int layer, const char * name, int n_experts, size_t host_bytes);
     // r212: tell the host pool how the model was loaded (1 = O_DIRECT) so its fills can mirror it.

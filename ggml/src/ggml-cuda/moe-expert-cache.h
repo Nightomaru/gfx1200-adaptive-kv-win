@@ -285,6 +285,9 @@ void moe_cache_set_host_source(const void * tensor_data, const char * path, size
 // `--host-experts pool`: enable the bounded pinned host pool (size from MOE_HOST_POOL_MIB, default
 // MOE_HOST_POOL_FRAC % of the MoE host experts).  Called by the loader before tables are registered.
 void moe_cache_set_host_pool(bool on);
+// The loader's tier-off default: the cache serves the pinned/streamed host-expert tier, so with the tier
+// off the cache goes with it (callable after `parse_env()` has already run).
+void moe_cache_set_enabled(bool on);
 
 // r362 (issue #368): did the LOADER ask for the explicit `--host-experts pool` tier?  Such a tier has no
 // device-readable host master, so every routed table is gathered at every width by the default

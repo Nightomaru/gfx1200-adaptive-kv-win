@@ -14327,6 +14327,11 @@ static void ggml_backend_cuda_device_moe_cache_set_host_pool_budget(ggml_backend
     moe_cache_set_host_pool_budget(bytes, explicit_abs);
 }
 
+static void ggml_backend_cuda_device_moe_cache_set_enabled(ggml_backend_dev_t dev, bool on) {
+    (void) dev;
+    moe_cache_set_enabled(on);
+}
+
 static void ggml_backend_cuda_device_moe_heat_open(ggml_backend_dev_t dev, const char * model_path) {
     (void) dev;
     moe_cache_heat_open(model_path);
@@ -14641,6 +14646,7 @@ static const ggml_backend_device_i ggml_backend_cuda_device_interface = {
     /* .moe_cache_band            = */ ggml_backend_cuda_device_moe_cache_band,
     /* .moe_cache_forget          = */ ggml_backend_cuda_device_moe_cache_forget,
     /* .moe_cache_set_host_pool_budget = */ ggml_backend_cuda_device_moe_cache_set_host_pool_budget,
+    /* .moe_cache_set_enabled     = */ ggml_backend_cuda_device_moe_cache_set_enabled,
     /* .moe_heat_open             = */ ggml_backend_cuda_device_moe_heat_open,
     /* .moe_heat_score            = */ ggml_backend_cuda_device_moe_heat_score,
     /* .moe_cache_set_host_fill_mode = */ ggml_backend_cuda_device_moe_cache_set_host_fill_mode,

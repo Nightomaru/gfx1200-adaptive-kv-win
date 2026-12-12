@@ -373,6 +373,12 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
         if (!host_pool_wanted) {
             host_experts_cap_bytes = 0;
             host_experts_tier_off  = true;
+            // The MoE device expert cache exists to serve this tier; with the tier off, its arena fill and
+            // its raw-cudaMalloc pre-slab mode (issue #136) are exactly what this default avoids.  Take the
+            // cache off through the device API (parse_env may already have run; the env value is untouchable).
+            for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+                ggml_backend_dev_moe_cache_set_enabled(ggml_backend_dev_get(i), false);
+            }
             const char * not_mapped = host_expert_master_mapped() ? ""
                 : " -- NOT APPLIED: this load has no usable mmap, so the host experts are a materialised copy";
             snprintf(policy, sizeof(policy),
