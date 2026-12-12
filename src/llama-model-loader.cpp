@@ -628,7 +628,7 @@ llama_model_loader::llama_model_loader(
         llama_load_mode load_mode,
         llama_host_experts_mode host_experts_mode,
         int64_t host_experts_limit_mib,
-        bool host_experts_pin,
+        int host_experts_pin,
         bool check_tensors,
         bool scan_files,
         bool no_alloc,
