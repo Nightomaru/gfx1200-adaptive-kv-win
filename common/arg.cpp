@@ -2958,9 +2958,9 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             // The mechanism is uniform (every host-expert tier is hipHostMalloc'd) and the budget is the only
             // thing that varies, so the old spelling has one meaning each: 'pinned' = pin the whole set,
             // 'pool' = 'auto' (which picks the pool when the set does not fit).
-            /**/ if (value == "auto")                            { params.host_experts_limit_gib = 0; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_AUTO;   }
-            else if (value == "pinned" || value == "pin" || value == "1") { params.host_experts_limit_gib = -1; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_PINNED; }
-            else if (value == "pool")                            { params.host_experts_limit_gib = 0; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_AUTO;   }
+            /**/ if (value == "auto")                            { params.host_experts_limit_mib = 0; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_AUTO;   }
+            else if (value == "pinned" || value == "pin" || value == "1") { params.host_experts_limit_mib = -1; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_PINNED; }
+            else if (value == "pool")                            { params.host_experts_limit_mib = 0; params.host_experts_mode = LLAMA_HOST_EXPERTS_MODE_AUTO;   }
             else if (value == "mmap"   || value == "0")          { throw std::invalid_argument("--host-experts mmap is not supported (a pageable host master cannot be read by a no-XNACK GPU, issue #116); use 'pinned'"); }
             else { throw std::invalid_argument("invalid value"); }
         }
@@ -2968,12 +2968,14 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     add_opt(common_arg(
         {"-lme", "--limit-host-experts"}, "auto|mirror|N",
         "cap the NON-SWAPPABLE memory spent on MoE experts that are not in VRAM (default: auto)\n"
+        "On Windows (WDDM) the pinned tier itself is OFF unless --pin-host-experts or MOE_HOST_PIN=1 is\n"
+        "given; an explicit N or mirror turns it on there too.\n"
         "On a discrete GPU (host-resident experts, --n-cpu-moe/-ncmoe):\n"
         "- auto: pin the whole host expert set when it fits MOE_HOST_LIMIT_FRAC (default 80%) of the available\n"
         "        memory; otherwise no pinned master -- the experts stay in the read-only model mapping and the\n"
         "        bounded pinned pool (MOE_HOST_POOL_MIB/MOE_HOST_POOL_FRAC) serves the reads.  It is decided at\n"
         "        load, before any tensor is placed, and logged once.\n"
-        "- N:    pin N GiB of host experts, spent on WHOLE tensors in descending hotness order (the persisted\n"
+        "- N:    pin N MiB of host experts, spent on WHOLE tensors in descending hotness order (the persisted\n"
         "        expert heat map ranks them, so the bytes that are actually read are the ones that are pinned).\n"
         "        The rest stays in the model mapping.  An explicit N is honoured EXACTLY: the pool's\n"
         "        MOE_HOST_POOL_RAM_PCT ceiling scales only a DERIVED budget, never a number you typed.\n"
@@ -2992,7 +2994,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         "on its layer's device buffer:\n"
         "- auto: the whole expert set when it fits MOE_HOST_LIMIT_FRAC of MemAvailable (then nothing is ever\n"
         "        evicted), otherwise that ceiling as a bounded hot subset.\n"
-        "- N:    exactly N GiB of registered GTT store (capped at the set).  N is refused only at or above 100%\n"
+        "- N:    exactly N MiB of registered GTT store (capped at the set).  N is refused only at or above 100%\n"
         "        of the memory currently available, for the same reason as above.\n"
         "- mirror: the whole expert set, explicitly (the physical lock/budget ceilings still apply to the\n"
         "        registered region, because it must be lockable to be a reservation).\n"
@@ -3005,7 +3007,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         "for the same budget.)",
         [](common_params & params, const std::string & value) {
             if (value == "auto") {
-                params.host_experts_limit_gib = 0;
+                params.host_experts_limit_mib = 0;
                 params.host_experts_mode      = LLAMA_HOST_EXPERTS_MODE_AUTO;
                 return;
             }
@@ -3013,16 +3015,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                 // -2 is the MIRROR sentinel (`llama.h`): the whole host-expert set, stated rather than inferred.
                 // Nothing else modifies it -- an explicit request is honoured, and a mirror that does not fit is
                 // the operator's own call (see the help above).
-                params.host_experts_limit_gib = -2;
+                params.host_experts_limit_mib = -2;
                 params.host_experts_mode      = LLAMA_HOST_EXPERTS_MODE_AUTO;
                 return;
             }
             char * end = nullptr;
             const long long n = strtoll(value.c_str(), &end, 10);
             if (end == value.c_str() || *end != '\0' || n < 0) {
-                throw std::invalid_argument("expected 'auto', 'mirror' or a number of GiB");
+                throw std::invalid_argument("expected 'auto', 'mirror' or a number of MiB");
             }
-            params.host_experts_limit_gib = (int64_t) n;
+            params.host_experts_limit_mib = (int64_t) n;
             params.host_experts_mode      = LLAMA_HOST_EXPERTS_MODE_AUTO;
             if (n > 0) {
                 // Refuse a budget that would make most of RAM non-swappable -- on a discrete box that is the
@@ -3047,20 +3049,20 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                 // honoured in full (a verified `cudaHostAlloc` refusal reports itself, and the prewarm gate
                 // stops placing when headroom runs out), so the band in between is a WARNING, not an error.
                 if (avail_mib > 0) {
-                    const long long want_mib = (long long) n * 1024;
+                    const long long want_mib = (long long) n;
                     const double    pct      = 100.0 * (double) want_mib / (double) avail_mib;
                     char msg[640];
                     if (want_mib >= avail_mib) {
                         snprintf(msg, sizeof(msg),
-                            "--limit-host-experts %lld GiB (%lld MiB) is not less than the memory currently "
+                            "--limit-host-experts %lld MiB is not less than the memory currently "
                             "available (%lld MiB = %.1f GiB, %.0f %%): that memory is non-swappable, so it is "
                             "refused.  Use 'auto', a smaller N, or free memory first.",
-                            (long long) n, want_mib, avail_mib, (double) avail_mib / 1024.0, pct);
+                            (long long) n, avail_mib, (double) avail_mib / 1024.0, pct);
                         throw std::invalid_argument(msg);
                     }
                     if (pct >= 85.0) {
                         fprintf(stderr,
-                            "warning: --limit-host-experts %lld GiB is %.1f %% of the %lld MiB (%.1f GiB) "
+                            "warning: --limit-host-experts %lld MiB is %.1f %% of the %lld MiB (%.1f GiB) "
                             "currently available.  It is honoured in full; if the box runs out of headroom the "
                             "host pool's prewarm stops placing and the rest grows on demand "
                             "(MOE_HOST_POOL_PREWARM_RESERVE_MIB, default 1024 MiB), and a refused pinned "
@@ -3069,6 +3071,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                     }
                 }
             }
+        }
+    ));
+    add_opt(common_arg(
+        {"--pin-host-experts"},
+        "force the pinned host-expert tier ON (the per-expert pinned pool / pinned masters behind -ncmoe).\n"
+        "Default: OFF on Windows (WDDM) - the pool's fill is Task-Manager \"Shared GPU memory\" and a refused\n"
+        "pinned allocation there kills the HIP context; ON elsewhere.  MOE_HOST_PIN=1/0 overrides the\n"
+        "platform default; an explicit -lme N / -lme mirror implies it.",
+        [](common_params & params) {
+            params.host_experts_pin = true;
         }
     ));
     add_opt(common_arg(

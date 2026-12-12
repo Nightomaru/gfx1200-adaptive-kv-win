@@ -609,8 +609,9 @@ struct common_params {
     //   -1 (default) + mode AUTO   -> "auto": pin the whole set when it fits MOE_HOST_LIMIT_FRAC % of the
     //                                 available memory, else no pinned master (the mapping + bounded pool)
     //    0                         -> "auto" (explicit spelling)
-    //   N (>0)                     -> N GiB, spent on whole tensors in descending hotness order
-    int64_t host_experts_limit_gib = -1;   // -1 = unset, 0 = auto, >0 = GiB of pinned host masters
+    //   N (>0)                     -> N MiB, spent on whole tensors in descending hotness order
+    int64_t host_experts_limit_mib = -1;   // -1 = unset, 0 = auto, >0 = MiB of pinned host masters
+    bool    host_experts_pin       = false; // --pin-host-experts: force the tier on (default: off on Windows, on elsewhere)
 
     // `-ncmoe N` count, kept so `common_model_params_to_llama` can set
     // `llama_model_params.n_cpu_moe_from_end` and the loader can host the LAST N trunk layers
