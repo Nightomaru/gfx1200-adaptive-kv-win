@@ -606,7 +606,8 @@ llama_model_loader::llama_model_loader(
         FILE * file,
         llama_load_mode load_mode,
         llama_host_experts_mode host_experts_mode,
-        int64_t host_experts_limit_gib,
+        int64_t host_experts_limit_mib,
+        bool host_experts_pin,
         bool check_tensors,
         bool no_alloc,
         bool load_mtp,
@@ -675,7 +676,8 @@ llama_model_loader::llama_model_loader(
     // place, which a pageable `CPU_Mapped` master cannot do without XNACK (issue #116).  The pageable
     // `--host-experts mmap` mode and the legacy `LLAMA_MMAP_HOST_EXPERTS=0` were removed for RDNA.
     this->host_experts_mode = host_experts_mode == LLAMA_HOST_EXPERTS_MODE_MMAP ? LLAMA_HOST_EXPERTS_MODE_PINNED : host_experts_mode;
-    this->host_experts_limit_gib = host_experts_limit_gib;
+    this->host_experts_limit_mib = host_experts_limit_mib;
+    this->host_experts_pin       = host_experts_pin;
     llama_host_experts_mode_apply(host_experts_mode, __func__);
     if (this->host_experts_mode == LLAMA_HOST_EXPERTS_MODE_POOL && !this->use_mmap) {
         // The pool-backed master is a MODEL MAPPING: without mmap there is no mapping to place the tensors in,

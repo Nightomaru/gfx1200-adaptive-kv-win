@@ -385,12 +385,18 @@ extern "C" {
         //    0: AUTO -- pin the whole host expert set when it fits MOE_HOST_LIMIT_FRAC % of MemAvailable,
         //       otherwise leave every host expert in the read-only model mapping and serve the reads through
         //       the bounded pinned host pool (MOE_HOST_POOL_MIB/_FRAC).
-        //   >0: that many GiB, spent on whole host-expert tensors in descending hotness order (the rest stays
+        //   >0: that many MiB, spent on whole host-expert tensors in descending hotness order (the rest stays
         //       in the model mapping).  The loader logs the resolved policy once.
         //   -2: MIRROR -- the whole host expert set, explicitly, whatever this box's free memory is.  An
         //       explicit request is honoured exactly (it is the operator's call, not a memory guess), so
         //       neither MOE_HOST_LIMIT_FRAC nor MOE_HOST_POOL_RAM_PCT touches it.
-        int64_t host_experts_limit_gib;
+        int64_t host_experts_limit_mib;
+
+        // `--pin-host-experts`: force the pinned host-expert tier ON.  Default: OFF on Windows (WDDM) --
+        // the pinned pool's fill is Task-Manager "Shared GPU memory" and a refused pinned allocation there
+        // kills the HIP context -- ON elsewhere.  MOE_HOST_PIN=1/0 overrides the platform default, and an
+        // explicit -lme N / -lme mirror implies it.
+        bool host_experts_pin;
 
         // the GPU that is used for the entire model when split_mode is LLAMA_SPLIT_MODE_NONE
         int32_t main_gpu;

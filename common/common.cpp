@@ -2195,7 +2195,8 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
     // through as a BUDGET; the loader resolves it into a per-tensor placement (and logs the decision and
     // the resulting tier once).  Nothing here touches the pool's own sizing: the pool is a different tier
     // (per-EXPERT residency in the mapping) with its own documented knobs.
-    mparams.host_experts_limit_gib = params.host_experts_limit_gib;
+    mparams.host_experts_limit_mib = params.host_experts_limit_mib;
+    mparams.host_experts_pin       = params.host_experts_pin;
     // `-ncmoe N` hosts the LAST N trunk layers (the tail placement, the default).
     // `LLAMA_HOST_EXPERTS_FROM_END=0` is the kill switch that restores the historical first-N placement.
     {

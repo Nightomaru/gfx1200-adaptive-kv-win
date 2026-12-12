@@ -76,7 +76,7 @@ void llama_model_loader::plan_gtt_expert_store(int n_layer_trunk) {
 
     // `-lme` IS THE OPT-IN (maintainer decision, 2026-11-11): *"-lme turns on the arena, to allow for the
     // possibility to stream models that don't fit from disk for the portions that don't fit in the GTT store."*
-    // `host_experts_limit_gib` is -1 when the flag was never given (`0` = `-lme auto`, `>0` = N GiB), so this is
+    // `host_experts_limit_mib` is -1 when the flag was never given (`0` = `-lme auto`, `>0` = N MiB), so this is
     // the difference between "the operator asked for an expert residency budget" and "nobody did".  Without it:
     //   * the store is still sized from MemAvailable and PLACEMENT may engage (a fitting model keeps its hot
     //     subset registered -- measured neutral-to-positive, and it is the delivery's default-on behaviour);
@@ -84,7 +84,7 @@ void llama_model_loader::plan_gtt_expert_store(int n_layer_trunk) {
     //     RAM is REFUSED with the fix (pass `-lme`) instead of being made to run by a tier the operator did not
     //     ask for.  That is the `gtt_store_can_stream` flag below, and it is what keeps the arena an explicit
     //     contract rather than something a load silently falls into.
-    const bool lme_given = host_experts_limit_gib >= 0;
+    const bool lme_given = host_experts_limit_mib >= 0;
 
     // --- 1. the candidate set: every resident expert bank ------------------------------------------
     // Unlike the discrete arm there is no `-ncmoe` selection to honour (it is refused on this device), so the
@@ -180,10 +180,10 @@ void llama_model_loader::plan_gtt_expert_store(int n_layer_trunk) {
     const size_t auto_cap = avail > 0 ? avail * (size_t) frac / 100 : 0;
     size_t      budget    = 0;
     std::string source;
-    if (host_experts_limit_gib > 0) {
-        budget = (size_t) host_experts_limit_gib * 1024ull * 1024ull * 1024ull;
-        source = format("-lme %lld", (long long) host_experts_limit_gib);
-    } else if (host_experts_limit_gib == -2) {
+    if (host_experts_limit_mib > 0) {
+        budget = (size_t) host_experts_limit_mib * 1024ull * 1024ull;
+        source = format("-lme %lld MiB", (long long) host_experts_limit_mib);
+    } else if (host_experts_limit_mib == -2) {
         // `-lme mirror`: the whole set, stated.  The registered region still has to be lockable and to fit the
         // machine (the clamps below are physical feasibility, not a preference), so they stay.
         budget = padded_total;

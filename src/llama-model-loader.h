@@ -102,8 +102,11 @@ struct llama_model_loader {
     // master buffer type and every GPU read is served through the bounded pinned host pool (TODO #55).
     // The pageable `--host-experts mmap` mode was removed (issue #116).
     llama_host_experts_mode host_experts_mode = LLAMA_HOST_EXPERTS_MODE_PINNED;
-    // wip/host-expert-tier: `-lme, --limit-host-experts` (-1 = unset, 0 = auto, >0 = GiB).
-    int64_t host_experts_limit_gib = -1;
+    // wip/host-expert-tier: `-lme, --limit-host-experts` (-1 = unset, 0 = auto, >0 = MiB).
+    int64_t host_experts_limit_mib = -1;
+    // `--pin-host-experts`: the caller forced the pinned tier on (its default is platform-set: OFF on
+    // Windows/WDDM, ON elsewhere -- see plan_host_expert_placement).
+    bool host_experts_pin = false;
     // A shared host/device memory pool (an integrated GPU, e.g. gfx1151): "host" and "device" are ONE
     // physical pool, so hosting an expert set there buys no capacity AND the tier that serves a host master
     // is denied on such a device (`moe-expert-cache.cu` refuses the arena on a shared pool), which leaves the
@@ -483,7 +486,8 @@ struct llama_model_loader {
         FILE * file,
         llama_load_mode load_mode,
         llama_host_experts_mode host_experts_mode,
-        int64_t host_experts_limit_gib,
+        int64_t host_experts_limit_mib,
+        bool host_experts_pin,
         bool check_tensors,
         bool no_alloc,
         bool load_mtp,

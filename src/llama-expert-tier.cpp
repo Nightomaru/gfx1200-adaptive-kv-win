@@ -353,14 +353,43 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
         for (const auto & c : cands) {
             host_experts_holes.insert(c.name);
         }
+        // The pinned tier's platform default (2026-12-12): OFF on Windows.  The pool's fill is Task-Manager
+        // "Shared GPU memory"; on WDDM a refused pinned allocation kills the HIP context (the pre-r493
+        // unclean refusal), and the auto whole-set mirror crosses a small-RAM box's commit wall.  The hole
+        // set above IS the stock transport: the model mapping + the per-table bounce ring.
+        static const bool pin_default_on = [] {
+            const char * e = getenv("MOE_HOST_PIN");
+            if (e != nullptr) {
+                return atoi(e) != 0;
+            }
+#if defined(_WIN32)
+            return false;
+#else
+            return true;
+#endif
+        }();
+        const bool host_pool_wanted = host_experts_pin || host_experts_limit_mib > 0
+                                   || host_experts_limit_mib == -2 || pin_default_on;
+        if (!host_pool_wanted) {
+            host_experts_cap_bytes = 0;
+            const char * not_mapped = host_expert_master_mapped() ? ""
+                : " -- NOT APPLIED: this load has no usable mmap, so the host experts are a materialised copy";
+            snprintf(policy, sizeof(policy),
+                     "off on this platform (the Windows default; --pin-host-experts, MOE_HOST_PIN=1 or -lme turn "
+                     "it on) -> NO pinned tier: the host experts stay in the model mapping and the per-table "
+                     "bounce ring serves the reads (the stock transport)%s", not_mapped);
+            host_experts_policy = policy;
+            LLAMA_LOG_INFO("%s: host experts: %s\n", __func__, host_experts_policy.c_str());
+            return;
+        }
         // `auto` in the fit band spends the WHOLE set (that is the mirror = `pinned`'s memory); in the not-fitting
         // band it keeps the historical `MOE_HOST_POOL_FRAC` sizing, which the pool derives on its own.
         // `-lme mirror` (-2): the WHOLE set, stated rather than inferred.  It is the same bytes `auto` lands on
         // in the fit band, but with no MOE_HOST_LIMIT_FRAC and no MOE_HOST_POOL_RAM_PCT in the path -- an
         // explicit request is the operator's call, and a mirror that does not fit is a consequence of it.
-        const bool   lme_mirror = host_experts_limit_gib == -2;
-        const size_t budget = host_experts_limit_gib > 0
-                            ? (size_t) host_experts_limit_gib * 1024ull * 1024ull * 1024ull
+        const bool   lme_mirror = host_experts_limit_mib == -2;
+        const size_t budget = host_experts_limit_mib > 0
+                            ? (size_t) host_experts_limit_mib * 1024ull * 1024ull
                             : lme_mirror ? total
                             : (total <= auto_cap ? total
                                                  : (auto_cap > 0 ? auto_cap : total));
@@ -372,7 +401,7 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
                 // r273: only `-lme N` / `-lme mirror` is the operator's own number.  `auto`'s resolution is
                 // DERIVED (it applied MOE_HOST_LIMIT_FRAC here, but the pool's own ceiling still gets to speak
                 // for it), and an explicit budget is honoured in full.
-                ggml_backend_dev_moe_cache_set_host_pool_budget(d, budget, host_experts_limit_gib > 0 || lme_mirror);
+                ggml_backend_dev_moe_cache_set_host_pool_budget(d, budget, host_experts_limit_mib > 0 || lme_mirror);
                 ggml_backend_dev_moe_cache_set_host_pool(d, true);
             }
         }
@@ -395,10 +424,10 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
             snprintf(policy, sizeof(policy),
                      "-lme mirror -> a pinned per-EXPERT pool of a %.1f MiB mirror of a %.1f MiB host expert set: "
                      "%s%s", put(budget), put(total), how, not_applied);
-        } else if (host_experts_limit_gib > 0) {
+        } else if (host_experts_limit_mib > 0) {
             snprintf(policy, sizeof(policy),
-                     "-lme %lld -> a pinned per-EXPERT pool of %.1f MiB of %.1f MiB: %s, ranked by the heat "
-                     "prior (the masters stay in the model mapping)%s", (long long) host_experts_limit_gib,
+                     "-lme %lld MiB -> a pinned per-EXPERT pool of %.1f MiB of %.1f MiB: %s, ranked by the heat "
+                     "prior (the masters stay in the model mapping)%s", (long long) host_experts_limit_mib,
                      put(budget), put(total), how, not_applied);
         } else {
             snprintf(policy, sizeof(policy),
@@ -409,12 +438,12 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
         LLAMA_LOG_INFO("%s: host experts: %s\n", __func__, host_experts_policy.c_str());
         return;
     }
-    if (host_experts_limit_gib > 0) {
-        cap = (size_t) host_experts_limit_gib * 1024ull * 1024ull * 1024ull;
+    if (host_experts_limit_mib > 0) {
+        cap = (size_t) host_experts_limit_mib * 1024ull * 1024ull;
         snprintf(policy, sizeof(policy),
-                 "-lme %lld -> budget %.1f MiB covers the whole host expert set, so it is spent on whole tensors "
-                 "in descending hotness (the fit case: a pinned master is the fastest decode transport)",
-                 (long long) host_experts_limit_gib, put(cap));
+                 "-lme %lld MiB -> budget %.1f MiB covers the whole host expert set, so it is spent on whole "
+                 "tensors in descending hotness (the fit case: a pinned master is the fastest decode transport)",
+                 (long long) host_experts_limit_mib, put(cap));
     } else if (host_experts_mode == LLAMA_HOST_EXPERTS_MODE_PINNED) {
         cap = SIZE_MAX;
         snprintf(policy, sizeof(policy), "host_experts_mode=PINNED -> the whole host expert set");
@@ -561,7 +590,8 @@ void llama_model_loader::report_host_expert_placement() {
                    (double) host_experts_pinned_bytes / mib,
                    (double) host_experts_total_bytes / mib,
                    host_experts_cap_bytes == SIZE_MAX ? "none (the whole set)"
-                       : (host_experts_cap_bytes == 0 ? "0 (mapping + pool)"
+                       : (host_experts_cap_bytes == 0 ? (host_experts_pool_holes ? "0 (mapping + pool)"
+                                                                                 : "0 (mapping + bounce ring)")
                                                       : format("%.1f MiB", (double) host_experts_cap_bytes / mib).c_str()),
                    (double) host_experts_holes_bytes / mib, src.c_str(),
                    host_experts_plan_done && !host_expert_master_mapped() && host_experts_holes_bytes > 0
