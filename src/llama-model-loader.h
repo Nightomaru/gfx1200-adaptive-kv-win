@@ -106,9 +106,9 @@ struct llama_model_loader {
     llama_host_experts_mode host_experts_mode = LLAMA_HOST_EXPERTS_MODE_PINNED;
     // wip/host-expert-tier: `-lme, --limit-host-experts` (-1 = unset, 0 = auto, >0 = MiB).
     int64_t host_experts_limit_mib = -1;
-    // `--pin-host-experts`: the caller forced the pinned tier on (its default is platform-set: OFF on
-    // Windows/WDDM, ON elsewhere -- see plan_host_expert_placement).
-    bool host_experts_pin = false;
+    // `--pin-host-experts on|off`: >0 forces the tier on, <0 forces it off, 0 = the platform default
+    // (off on Windows/WDDM, on elsewhere -- see plan_host_expert_placement).
+    int host_experts_pin = 0;
     // A shared host/device memory pool (an integrated GPU, e.g. gfx1151): "host" and "device" are ONE
     // physical pool, so hosting an expert set there buys no capacity AND the tier that serves a host master
     // is denied on such a device (`moe-expert-cache.cu` refuses the arena on a shared pool), which leaves the
@@ -481,7 +481,7 @@ struct llama_model_loader {
         llama_load_mode load_mode,
         llama_host_experts_mode host_experts_mode,
         int64_t host_experts_limit_mib,
-        bool host_experts_pin,
+        int host_experts_pin,
         bool check_tensors,
         bool scan_files,
         bool no_alloc,
