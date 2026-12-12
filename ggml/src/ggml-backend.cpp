@@ -318,6 +318,13 @@ void ggml_backend_dev_moe_cache_set_host_pool_budget(ggml_backend_dev_t dev, siz
     dev->iface.moe_cache_set_host_pool_budget(dev, bytes, explicit_abs);
 }
 
+void ggml_backend_dev_moe_cache_set_enabled(ggml_backend_dev_t dev, bool on) {
+    if (dev == nullptr || dev->iface.moe_cache_set_enabled == nullptr) {
+        return;
+    }
+    dev->iface.moe_cache_set_enabled(dev, on);
+}
+
 void ggml_backend_dev_moe_heat_open(ggml_backend_dev_t dev, const char * model_path) {
     if (dev == nullptr || dev->iface.moe_heat_open == nullptr) {
         return;

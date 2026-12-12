@@ -10417,6 +10417,20 @@ static void attach_host_src_locked(table_t & t, const void * host) {
 }
 
 // wip/host-expert-dio-cache Phase 1 (plumbing, inert).  See the header for the contract.
+void moe_cache_set_enabled(bool on) {
+    if (on) {
+        return;   // only the env/parse path turns the cache on; this setter is the off switch
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_enabled) {
+        g_enabled = false;
+        env_log_flush();
+        GGML_LOG_WARN("%s: MoE expert cache OFF (the host-expert tier is off; the stock transport serves the "
+                      "reads).  MOE_EXPERT_CACHE_MIB / --pin-host-experts turn the cache back on.\n",
+                      __func__);
+    }
+}
+
 void moe_cache_set_host_pool(bool on) {
     // Enable the bounded host pool for the table's host experts that stay in the read-only model mapping
     // (the not-fitting band of `-lme auto`, i.e. the historical `--host-experts pool`).  The loader calls
