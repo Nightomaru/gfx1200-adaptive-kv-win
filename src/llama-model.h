@@ -1058,6 +1058,10 @@ struct llama_model {
 
     // wip/moe-cache-autosize: host-resident MoE expert bytes per device (from the loader)
     std::map<ggml_backend_dev_t, size_t> moe_host_expert_bytes;
+    // The pinned host-expert tier is OFF (the Windows default): the MoE device expert cache and the slab
+    // are not armed (their fill/VA reservation shows as "Shared GPU memory" on WDDM).  See
+    // llama_model_moe_cache_preflight.
+    bool moe_host_tier_off = false;
 
     // for keeping track of associated LoRA adapters
     std::unordered_set<llama_adapter_lora *> loras;

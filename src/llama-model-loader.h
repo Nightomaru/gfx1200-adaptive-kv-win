@@ -121,6 +121,11 @@ struct llama_model_loader {
     // The resolved placement plan (see `plan_host_expert_placement`).  `host_experts_plan_done` false means
     // no plan was made and `host_expert_buft` keeps the historical mode-keyed decision.
     bool  host_experts_plan_done = false;
+    // The pinned host-expert tier was planned OFF (the Windows default; see plan_host_expert_placement).
+    // The model carries it to `llama_model_moe_cache_preflight`, which then skips the MoE device expert
+    // cache and the slab -- both exist to serve the pinned/streamed host tier, and the slab's VMM VA
+    // reservation charges its whole size to "Shared GPU memory" on WDDM.
+    bool  host_experts_tier_off = false;
     // issue #439: WHERE a weight lands, recorded by `load_tensors` from the placement it resolved BEFORE the
     // `-lme` plan runs, because the memory-fit arithmetic has to charge each pool for what it will hold.  One
     // entry per file WEIGHT layer (`blk.<i>`, which is what the placement unit is); a true entry means that
