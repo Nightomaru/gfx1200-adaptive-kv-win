@@ -646,6 +646,7 @@ extern "C" {
         // positional-initializer reason above; zero-initialized for backends that do not set them, so a
         // backend that does not answer simply leaves the loader in its own tensor order.
         void    (*moe_cache_set_host_pool_budget)(ggml_backend_dev_t dev, size_t bytes, bool explicit_abs);
+        void    (*moe_cache_set_enabled)(ggml_backend_dev_t dev, bool on);
         void    (*moe_heat_open)(ggml_backend_dev_t dev, const char * model_path);
         int64_t (*moe_heat_score)(ggml_backend_dev_t dev, int layer, const char * name, int n_experts, size_t host_bytes);
 
