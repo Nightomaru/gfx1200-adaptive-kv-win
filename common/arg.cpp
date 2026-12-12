@@ -3074,13 +3074,20 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ));
     add_opt(common_arg(
-        {"--pin-host-experts"},
-        "force the pinned host-expert tier ON (the per-expert pinned pool / pinned masters behind -ncmoe).\n"
-        "Default: OFF on Windows (WDDM) - the pool's fill is Task-Manager \"Shared GPU memory\" and a refused\n"
-        "pinned allocation there kills the HIP context; ON elsewhere.  MOE_HOST_PIN=1/0 overrides the\n"
-        "platform default; an explicit -lme N / -lme mirror implies it.",
-        [](common_params & params) {
-            params.host_experts_pin = true;
+        {"--pin-host-experts"}, "on|off",
+        "the pinned host-expert tier switch (the per-expert pinned pool / pinned masters behind -ncmoe).\n"
+        "Default: off on Windows (WDDM) - the pool's fill is Task-Manager \"Shared GPU memory\" and a refused\n"
+        "pinned allocation there kills the HIP context; on elsewhere.  'on' forces the tier on, 'off' forces\n"
+        "it off on every platform.  MOE_HOST_PIN=1/0 overrides the platform default, and an explicit\n"
+        "-lme N / -lme mirror implies 'on'.",
+        [](common_params & params, const std::string & value) {
+            if (value == "on") {
+                params.host_experts_pin = 1;
+            } else if (value == "off") {
+                params.host_experts_pin = -1;
+            } else {
+                throw std::invalid_argument("expected 'on' or 'off'");
+            }
         }
     ));
     add_opt(common_arg(

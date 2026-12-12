@@ -389,11 +389,12 @@ extern "C" {
         //       neither MOE_HOST_LIMIT_FRAC nor MOE_HOST_POOL_RAM_PCT touches it.
         int64_t host_experts_limit_mib;
 
-        // `--pin-host-experts`: force the pinned host-expert tier ON.  Default: OFF on Windows (WDDM) --
-        // the pinned pool's fill is Task-Manager "Shared GPU memory" and a refused pinned allocation there
-        // kills the HIP context -- ON elsewhere.  MOE_HOST_PIN=1/0 overrides the platform default, and an
-        // explicit -lme N / -lme mirror implies it.
-        bool host_experts_pin;
+        // `--pin-host-experts on|off`: the pinned host-expert tier switch.  Default 0 = the platform
+        // default (off on Windows/WDDM -- the pinned pool's fill is Task-Manager "Shared GPU memory" and a
+        // refused pinned allocation there kills the HIP context; on elsewhere).  >0 forces it on, <0 forces
+        // it off on every platform.  MOE_HOST_PIN=1/0 overrides the platform default, and an explicit
+        // -lme N / -lme mirror implies on.
+        int host_experts_pin;
 
         // the GPU that is used for the entire model when split_mode is LLAMA_SPLIT_MODE_NONE
         int32_t main_gpu;

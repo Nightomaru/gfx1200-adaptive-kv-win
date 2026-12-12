@@ -364,8 +364,9 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
             return true;
 #endif
         }();
-        const bool host_pool_wanted = host_experts_pin || host_experts_limit_mib > 0
-                                   || host_experts_limit_mib == -2 || pin_default_on;
+        const bool host_pool_wanted = host_experts_pin > 0
+                                   || (host_experts_pin == 0 && (host_experts_limit_mib > 0
+                                   || host_experts_limit_mib == -2 || pin_default_on));
         if (!host_pool_wanted) {
             host_experts_cap_bytes = 0;
             host_experts_tier_off  = true;
