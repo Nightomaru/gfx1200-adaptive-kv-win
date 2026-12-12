@@ -2196,6 +2196,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     // wip/moe-cache-autosize: host-resident MoE expert bytes for the --fit arena floor reservation
     moe_host_expert_bytes = ml.moe_host_expert_bytes;
+    moe_host_tier_off     = ml.host_experts_tier_off;
 
     load_prec_policy(ml);
 
@@ -4892,6 +4893,17 @@ const std::vector<std::pair<std::string, ggml_tensor *>> & llama_internal_get_te
 
 void llama_model_moe_cache_preflight(const llama_model * model, size_t aux_reserve_bytes) {
     if (model == nullptr) {
+        return;
+    }
+    if (model->moe_host_tier_off) {
+        // The pinned host-expert tier is OFF (the Windows default): no MoE device expert cache and no
+        // slab.  Both exist to serve that tier -- the cache's arena fill and the slab's VMM VA
+        // reservation both charge "Shared GPU memory" on WDDM -- and the experts stream from the model
+        // mapping through the per-table bounce ring (the stock transport).
+        LLAMA_LOG_WARN("%s: the pinned host-expert tier is off (the Windows default) -> no MoE device "
+                       "expert cache and no slab; the experts stream from the model mapping (stock "
+                       "transport).  --pin-host-experts / MOE_HOST_PIN=1 / -lme turn the tier back on.\n",
+                       __func__);
         return;
     }
     // wip/slab-ring-region: the largest single host weight tensor sizes the slab's staging region.  It is

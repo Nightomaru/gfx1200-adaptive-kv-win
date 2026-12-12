@@ -372,6 +372,7 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
                                    || host_experts_limit_mib == -2 || pin_default_on;
         if (!host_pool_wanted) {
             host_experts_cap_bytes = 0;
+            host_experts_tier_off  = true;
             const char * not_mapped = host_expert_master_mapped() ? ""
                 : " -- NOT APPLIED: this load has no usable mmap, so the host experts are a materialised copy";
             snprintf(policy, sizeof(policy),
