@@ -1199,6 +1199,10 @@ public:
         return metrics;
     }
 
+    const llama_model * get_model() const {
+        return ctx_tgt != nullptr ? llama_get_model(ctx_tgt) : nullptr;
+    }
+
     void reset_metrics_bucket() {
         metrics.reset_bucket();
     }
@@ -7520,7 +7524,33 @@ static json get_res_models(const server_context_meta & meta) {
     };
 }
 
-static json get_res_props(const server_context_meta & meta, const common_params & params, bool is_sleeping) {
+// wip/host-expert-coverage step 3: the host-expert pool verdict as a /props field a client can read.  It
+// mirrors the operator-visible WARN line's MIRROR / NEAR-MIRROR / COMPLEMENT / NONE vocabulary and names
+// the effective fill mode (buffered page-cache arm or O_DIRECT).
+static json host_experts_props(const llama_model * model) {
+    llama_host_expert_verdict v;
+    json j = json::object();
+    if (model != nullptr && llama_model_host_expert_verdict(model, &v)) {
+        j["state"]        = v.state;
+        j["slots"]        = v.slots;
+        j["n_experts"]    = v.n_experts;
+        j["coverage_pct"] = v.coverage_pct;
+        j["fill_mode"]    = v.fill_mode;
+        j["verdict"]      = string_format("%s %d/%d (%.1f %%) fills: %s", v.state.c_str(), v.slots, v.n_experts,
+                                   v.coverage_pct, v.fill_mode.c_str());
+    } else {
+        j["state"]        = "NONE";
+        j["slots"]        = 0;
+        j["n_experts"]    = 0;
+        j["coverage_pct"] = 0.0;
+        j["fill_mode"]    = "";
+        j["verdict"]      = "NONE 0/0 (0.0 %) fills: ";
+    }
+    return j;
+}
+
+static json get_res_props(const server_context_meta & meta, const common_params & params, bool is_sleeping,
+                          const json & host_experts = json()) {
     // note: do NOT use ctx_server here, otherwise it's not possible to use this during sleep
 
     task_params tparams;
@@ -7558,6 +7588,9 @@ static json get_res_props(const server_context_meta & meta, const common_params 
         { "is_sleeping",                 is_sleeping },
         { "cors_proxy_enabled",          params.ui_mcp_proxy },
     };
+    if (!host_experts.is_null()) {
+        props["host_experts"] = host_experts;
+    }
 
     if (!params.server_connect_code.empty()) {
         props["connect_code"] = params.server_connect_code;
@@ -7758,7 +7791,7 @@ void server_routes::init_routes() {
             std::unique_lock<std::mutex> lock(mutex_cache);
             res->ok(cached_props);
         } else {
-            res->ok(get_res_props(*meta, params, false));
+            res->ok(get_res_props(*meta, params, false, host_experts_props(ctx_server.get_model())));
         }
         return res;
     };
@@ -9225,7 +9258,7 @@ void server_routes::update_cached_responses(bool is_sleeping) {
 
     if (is_sleeping) {
         cached_models  = get_res_models(*meta);
-        cached_props   = get_res_props(*meta, params, true);
+        cached_props   = get_res_props(*meta, params, true, host_experts_props(ctx_server.get_model()));
         cached_metrics = ctx_server.get_metrics();
 
         should_reset_buckets = false;

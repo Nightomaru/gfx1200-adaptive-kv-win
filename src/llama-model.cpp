@@ -5367,6 +5367,42 @@ bool llama_moe_cache_stats(const llama_model * model, int64_t * hits, int64_t * 
     return false;
 }
 
+bool llama_model_host_expert_verdict(const llama_model * model, llama_host_expert_verdict * out) {
+    if (model == nullptr || out == nullptr) {
+        return false;
+    }
+    auto ask = [&](ggml_backend_dev_t dev) -> bool {
+        char state[32]  = "";
+        char fill[96]   = "";
+        int  slots      = 0;
+        int  n_experts  = 0;
+        double cov      = 0.0;
+        if (!ggml_backend_dev_moe_cache_host_pool_verdict(dev, state, sizeof(state), &slots, &n_experts,
+                                                          &cov, fill, sizeof(fill))) {
+            return false;
+        }
+        out->state        = state;
+        out->fill_mode    = fill;
+        out->slots        = slots;
+        out->n_experts    = n_experts;
+        out->coverage_pct = cov;
+        return true;
+    };
+    // Prefer the devices that carry host-resident experts (the real devices; under -sm tensor the model's
+    // own device list is the Meta wrapper).
+    for (const auto & kv : model->moe_host_expert_bytes) {
+        if (kv.second > 0 && ask(kv.first)) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < model->devices.size(); i++) {
+        if (ask(llama_model_get_device(model, (uint32_t) i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int llama_model_moe_cache_band(const llama_model * model) {
     if (model == nullptr) {
         return 0;
