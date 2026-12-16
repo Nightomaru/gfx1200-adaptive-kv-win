@@ -1379,6 +1379,11 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
             cb(res->t_layer_inp[il], "layer_inp", il);
         }
 
+        if (tap_layer_inp && cparams.embeddings_layer_inp_attn) {
+            res->t_layer_inp[il] = cur;
+            cb(res->t_layer_inp[il], "layer_inp", il);
+        }
+
         ggml_build_forward_expand(gf, cur);
 
         if (hparams.is_recr(il)) {
