@@ -44,11 +44,14 @@ What this tree is actually built with:
      -DGGML_HIP=ON -DGGML_HIP_NO_VMM=ON -DGGML_HIP_HSA_COPY_ENGINE=OFF ^
      -DGGML_OPENMP=OFF -DGGML_RPC=ON -DGGML_NATIVE=OFF -DGGML_STATIC=OFF ^
      -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_BMI2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=ON ^
+     -DGGML_AVX512_BF16=ON ^
      -DGGML_CUDA_FA_QUANTS "q4_0-q4_0;q5_1-q5_1;q8_0-q8_0;bf16-bf16;f16-f16;iq4_nl-iq4_nl;f8_e4m3-f8_e4m3"
    cmake --build <build-dir> -j 8
    ```
 
    `-j` = the **physical** core count (8 on a Ryzen 7 7700) - per the delivery's BUILDING.md, SMT-wide `-j` costs ~+33% CPU for ~6% less wall on HIP device codegen, and the device optimization level stays at the default `-O3` (never `-O1`).
+
+   `GGML_AVX512_BF16=ON` compiles ggml-cpu's native AVX-512 BF16 dot products (`vdpbf16ps`) for BF16 tensors: a BF16 mmproj vision encoder offloaded to the CPU with `--no-mmproj-offload` runs the hardware bf16 dot instead of the emulated widen+shift+mul+add path. Any Zen 4 / Cooper Lake or newer x86 CPU executes it (single `ggml-cpu.dll`, no runtime variant dispatch); leave the flag off for older targets.
 
    Optional: a `stubs/` dir holding a trivial `Findhsa-runtime64.cmake`, passed via `-DCMAKE_MODULE_PATH`, keeps CMake happy where the HIP SDK does not ship that Find module.
 
