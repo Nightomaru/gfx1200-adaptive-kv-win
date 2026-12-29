@@ -424,7 +424,7 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
     // here, at WARN, for every explicit `-lme N`: the set size, the coverage that N buys, and the smaller N
     // that would cover the whole set.  `avail` now includes the cgroup limit.
     auto report_explicit_budget = [&](size_t budget) {
-        if (host_experts_limit_gib <= 0) {
+        if (host_experts_limit_mib <= 0) {
             return;
         }
         const size_t gib = 1024ull * 1024ull * 1024ull;
@@ -438,7 +438,7 @@ void llama_model_loader::plan_host_expert_placement(int n_layer_trunk) {
                  "-lme %lld (%.1f GiB) against a host expert set of %.1f MiB (%.2f GiB): would cover %.1f %% of "
                  "the set%s; -lme %lld (%.1f GiB) would cover the whole set (a MIRROR).  Available memory: "
                  "%.1f MiB (%.1f GiB)%s.",
-                 (long long) host_experts_limit_gib, (double) budget / (double) gib,
+                 (long long) host_experts_limit_mib, (double) budget / (double) gib,
                  (double) total / (1024.0 * 1024.0), (double) total / (double) gib,
                  cov_pct, budget >= total ? " (the whole set)" : "",
                  set_gib_up, (double) set_gib_up,
